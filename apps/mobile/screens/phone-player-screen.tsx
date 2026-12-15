@@ -225,6 +225,11 @@ export function PhonePlayerScreen() {
         if (!response.ok || typeof streamData.streamUrl !== "string") {
           throw new Error(streamData.error || "SoundCloud did not return a stream URL.");
         }
+        if (streamData.drmProtected) {
+          throw new Error(
+            "This track is DRM-protected and cannot be played in the React Native mobile player.",
+          );
+        }
         if (requestId !== loadRequestRef.current) return false;
 
         const streamUrl = new URL(streamData.streamUrl, `${API_BASE_URL}/`).toString();

@@ -2341,6 +2341,12 @@ body.electron .main-area {
   overflow: hidden;
 }
 
+/* The player artwork is normally clipped to its rounded glass shell. The
+   playlist popover must be allowed to escape that shell when it is open. */
+.player-container.has-playlist-menu {
+  overflow: visible;
+}
+
 .player-content {
   display: flex;
   gap: 10px;
@@ -2958,6 +2964,20 @@ body.electron .main-area {
   height: 24px;
   display: block;
   filter: brightness(0) invert(1);
+}
+
+.player-volume-icon-svg {
+  fill: none !important;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  filter: none;
+}
+
+.player-volume-icon-svg path:first-child {
+  fill: currentColor;
+  stroke: none;
 }
 
 .player-volume-btn:hover {

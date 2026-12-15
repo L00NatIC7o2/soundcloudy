@@ -22,14 +22,35 @@ type V2Track = {
   track_authorization?: string;
 };
 
+type ResolvedStream = {
+  url: string;
+  drmProtected: boolean;
+  drmProtocol?: string;
+  licenseAuthToken?: string;
+};
+
+const SOUNDCLOUD_DRM_LICENSE_BASE = "https://license.media-streaming.soundcloud.cloud/playback";
 const STREAM_URL_TTL_MS = 45 * 1000;
-const streamUrlCache = new Map<string, { url: string; expiresAt: number }>();
-const streamUrlRequests = new Map<string, Promise<string>>();
+const streamUrlCache = new Map<string, { stream: ResolvedStream; expiresAt: number }>();
+const streamUrlRequests = new Map<string, Promise<ResolvedStream>>();
+
+const prefersFairPlayCbc = (userAgent?: string, drmParam?: string | string[]) => {
+  const requested = Array.isArray(drmParam) ? drmParam[0] : drmParam;
+  if (requested === "cbc") return true;
+  if (requested === "ctr") return false;
+  if (!userAgent) return false;
+  const isApplePlatform = /iPhone|iPad|iPod|Macintosh/i.test(userAgent);
+  const isSafari =
+    /Safari/i.test(userAgent) &&
+    !/Chrome|Chromium|CriOS|Edg|EdgiOS|FxiOS|Firefox|OPR|Electron/i.test(userAgent);
+  return isApplePlatform && isSafari;
+};
 
 const resolveV2Stream = async (
   trackId: string,
   auth: SoundCloudAuthContext,
-): Promise<string> => {
+  preferCbc: boolean,
+): Promise<ResolvedStream> => {
   const clientId = await getSoundCloudWebClientId();
   const userAgent =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:128.0) Gecko/20100101 Firefox/128.0";
@@ -39,13 +60,15 @@ const resolveV2Stream = async (
     Accept: "application/json, text/plain, */*",
     "User-Agent": userAgent,
   };
+  // Try authenticated lookups first so user entitlements (e.g. Go+ / non-snipped)
+  // are reflected in the returned transcodings before falling back to public lookup.
   const trackAttempts = [
-    { params: baseParams, headers: baseHeaders },
     {
       params: baseParams,
       headers: { ...baseHeaders, Authorization: `OAuth ${auth.queryValue}` },
     },
     { params: { ...baseParams, oauth_token: auth.queryValue }, headers: baseHeaders },
+    { params: baseParams, headers: baseHeaders },
   ];
   let trackResponse;
   let lastTrackError: any;
@@ -82,13 +105,16 @@ const resolveV2Stream = async (
 
   const transcodings = (track.media?.transcodings || []).filter((item) => item.url);
   const protocol = (item: Transcoding) => item.format?.protocol?.toLowerCase();
+  const isEncryptedProtocol = (value?: string) =>
+    Boolean(value && /(?:cbc|ctr|encrypted)-.*hls/.test(value));
+
   const playableTranscodings = transcodings.filter((item) =>
     ["hls", "progressive"].includes(protocol(item) || ""),
   );
   // Prefer full length streams, but some tracks only expose a snipped
   // transcoding. Keep that as a last resort so those tracks can still play.
   const fullLengthTranscodings = playableTranscodings.filter((item) => !item.snipped);
-  const selectTranscoding = (items: Transcoding[]) =>
+  const selectUnencryptedTranscoding = (items: Transcoding[]) =>
     items.find(
       (item) =>
         protocol(item) === "hls" &&
@@ -96,24 +122,39 @@ const resolveV2Stream = async (
     ) ||
     items.find((item) => protocol(item) === "hls") ||
     items.find((item) => protocol(item) === "progressive");
-  const selected = selectTranscoding(fullLengthTranscodings) ||
-    selectTranscoding(playableTranscodings);
+
+  const encryptedTranscodings = transcodings.filter((item) =>
+    isEncryptedProtocol(protocol(item)),
+  );
+  const fullLengthEncrypted = encryptedTranscodings.filter((item) => !item.snipped);
+  const selectEncryptedTranscoding = (items: Transcoding[]) => {
+    const preferredOrder = preferCbc
+      ? ["cbc-encrypted-hls", "ctr-encrypted-hls", "encrypted-hls"]
+      : ["ctr-encrypted-hls", "cbc-encrypted-hls", "encrypted-hls"];
+    for (const targetProtocol of preferredOrder) {
+      const aacMatch = items.find(
+        (item) =>
+          protocol(item) === targetProtocol &&
+          /aac/i.test(`${item.preset || ""} ${item.format?.mime_type || ""}`),
+      );
+      if (aacMatch) return aacMatch;
+      const anyMatch = items.find((item) => protocol(item) === targetProtocol);
+      if (anyMatch) return anyMatch;
+    }
+    return items[0];
+  };
+
+  const selectedUnencrypted =
+    selectUnencryptedTranscoding(fullLengthTranscodings) ||
+    selectUnencryptedTranscoding(playableTranscodings);
+  const selectedEncrypted = !selectedUnencrypted
+    ? selectEncryptedTranscoding(fullLengthEncrypted) ||
+      selectEncryptedTranscoding(encryptedTranscodings)
+    : undefined;
+  const selected = selectedUnencrypted || selectedEncrypted;
+  const isDrmSelected = Boolean(selected && isEncryptedProtocol(protocol(selected)));
 
   if (!selected?.url) {
-    const encryptedProtocols = [...new Set(
-      transcodings
-        .map(protocol)
-        .filter((value): value is string => Boolean(value && /(?:cbc|ctr|encrypted)-.*hls/.test(value))),
-    )];
-    if (encryptedProtocols.length) {
-      const error: any = new Error(
-        "This track is only available through SoundCloud's DRM-protected stream, which this player cannot play.",
-      );
-      error.status = 403;
-      error.code = "DRM_PROTECTED";
-      error.protocols = encryptedProtocols;
-      throw error;
-    }
     const availableProtocols = [...new Set(transcodings.map((item) => protocol(item) || "unknown"))];
     const error: any = new Error(
       availableProtocols.length
@@ -136,8 +177,8 @@ const resolveV2Stream = async (
   let resolved;
   let lastResolveError: any;
   for (const headers of [
-    { "User-Agent": userAgent },
     { "User-Agent": userAgent, Authorization: `OAuth ${auth.queryValue}` },
+    { "User-Agent": userAgent },
   ]) {
     try {
       resolved = await axios.get(transcodingUrl.toString(), {
@@ -193,33 +234,65 @@ const resolveV2Stream = async (
     if (!mediaUrl || !isAllowedSoundCloudMediaUrl(mediaUrl)) {
       throw new Error("SoundCloud transcoding response did not contain a supported media URL");
     }
-    return mediaUrl;
+    const licenseAuthToken =
+      typeof body?.licenseAuthToken === "string" && body.licenseAuthToken
+        ? body.licenseAuthToken
+        : undefined;
+    if (isDrmSelected && !licenseAuthToken) {
+      const error: any = new Error(
+        "SoundCloud did not provide a DRM license token for this track.",
+      );
+      error.status = 403;
+      error.code = "DRM_LICENSE_UNAVAILABLE";
+      throw error;
+    }
+    return {
+      url: mediaUrl,
+      drmProtected: isDrmSelected,
+      ...(isDrmSelected ? { drmProtocol: protocol(selected) } : {}),
+      ...(licenseAuthToken ? { licenseAuthToken } : {}),
+    };
   }
 
   resolved.data.destroy?.();
-  return resolvedUrl;
+  if (isDrmSelected) {
+    const error: any = new Error(
+      "SoundCloud did not return DRM license metadata for this encrypted stream.",
+    );
+    error.status = 403;
+    error.code = "DRM_LICENSE_UNAVAILABLE";
+    throw error;
+  }
+  return {
+    url: resolvedUrl,
+    drmProtected: false,
+  };
 };
 
-const getStreamUrl = async (trackId: string, auth: SoundCloudAuthContext) => {
+const getStreamUrl = async (
+  trackId: string,
+  auth: SoundCloudAuthContext,
+  preferCbc: boolean,
+) => {
   const tokenKey = createHash("sha256")
     .update(auth.queryValue)
     .digest("hex")
     .slice(0, 16);
-  const cacheKey = `${tokenKey}:${trackId}`;
+  const cacheKey = `${tokenKey}:${trackId}:${preferCbc ? "cbc" : "ctr"}`;
   const cached = streamUrlCache.get(cacheKey);
-  if (cached && cached.expiresAt > Date.now()) return cached.url;
+  if (cached && cached.expiresAt > Date.now()) return cached.stream;
   if (cached) streamUrlCache.delete(cacheKey);
 
   const pending = streamUrlRequests.get(cacheKey);
   if (pending) return pending;
 
-  const request = resolveV2Stream(trackId, auth)
-    .then((url) => {
+  const request = resolveV2Stream(trackId, auth, preferCbc)
+    .then((stream) => {
       streamUrlCache.set(cacheKey, {
-        url,
+        stream,
         expiresAt: Date.now() + STREAM_URL_TTL_MS,
       });
-      return url;
+      return stream;
     })
     .finally(() => streamUrlRequests.delete(cacheKey));
   streamUrlRequests.set(cacheKey, request);
@@ -364,6 +437,85 @@ const proxyMediaRequest = async (
   upstream.data.pipe(res);
 };
 
+const ALLOWED_LICENSE_SYSTEMS = new Set(["widevine", "playready", "fairplay"]);
+
+const readRawBody = async (req: NextApiRequest, maxBytes = 512 * 1024): Promise<Buffer> => {
+  const chunks: Buffer[] = [];
+  let total = 0;
+  for await (const chunk of req as AsyncIterable<Buffer | string>) {
+    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    total += buffer.length;
+    if (total > maxBytes) {
+      throw new Error("DRM license request body exceeded maximum size");
+    }
+    chunks.push(buffer);
+  }
+  return Buffer.concat(chunks);
+};
+
+const proxyDrmLicenseRequest = async (
+  req: NextApiRequest,
+  res: NextApiResponse,
+  system: string,
+  licenseToken?: string,
+) => {
+  if (!ALLOWED_LICENSE_SYSTEMS.has(system)) {
+    return res.status(400).json({ error: "Unsupported DRM license system" });
+  }
+  if (req.method !== "POST" && !(req.method === "GET" && system === "fairplay")) {
+    res.setHeader("Allow", system === "fairplay" ? "GET, POST" : "POST");
+    return res.status(405).json({ error: "Method not allowed" });
+  }
+
+  const targetUrl = new URL(`${SOUNDCLOUD_DRM_LICENSE_BASE}/${system}`);
+  if (licenseToken) {
+    targetUrl.searchParams.set("license_token", licenseToken);
+  }
+
+  const requestBody = req.method === "POST" ? await readRawBody(req) : undefined;
+  const contentType =
+    typeof req.headers["content-type"] === "string"
+      ? req.headers["content-type"]
+      : "application/octet-stream";
+
+  const upstream = await axios({
+    method: req.method as "GET" | "POST",
+    url: targetUrl.toString(),
+    data: requestBody,
+    responseType: "arraybuffer",
+    headers: {
+      ...(req.method === "POST" ? { "Content-Type": contentType } : {}),
+      Origin: "https://soundcloud.com",
+      Referer: "https://soundcloud.com/",
+      "User-Agent":
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+    },
+    timeout: 15000,
+    validateStatus: () => true,
+  });
+
+  if (upstream.status >= 400) {
+    const preview = Buffer.from(upstream.data || []).toString("utf8").slice(0, 300);
+    console.warn("[DRM] Upstream license server rejected request:", {
+      system,
+      status: upstream.status,
+      preview,
+    });
+  }
+
+  const upstreamType = upstream.headers["content-type"];
+  if (upstreamType) {
+    res.setHeader("Content-Type", String(upstreamType));
+  }
+  return res.status(upstream.status).send(Buffer.from(upstream.data || []));
+};
+
+export const config = {
+  api: {
+    bodyParser: false,
+  },
+};
+
 export default async function handler(
   req: NextApiRequest,
   res: NextApiResponse,
@@ -373,7 +525,25 @@ export default async function handler(
   res.setHeader("Expires", "0");
   res.setHeader("Surrogate-Control", "no-store");
 
-  const { trackId, url } = req.query;
+  const { trackId, url, licenseSystem, license_token } = req.query;
+
+  if (typeof licenseSystem === "string") {
+    const auth = await getRequestSoundCloudAuthContext(req, res);
+    if (!auth) return res.status(401).json({ error: "Not authenticated" });
+    try {
+      return await proxyDrmLicenseRequest(
+        req,
+        res,
+        licenseSystem,
+        typeof license_token === "string" ? license_token : undefined,
+      );
+    } catch (error: any) {
+      const status = error.response?.status || 502;
+      console.error("SoundCloud DRM license proxy failed:", status, error.message);
+      if (res.headersSent) return res.end();
+      return res.status(status).send(error.message || "DRM license proxy failed");
+    }
+  }
 
   if (typeof url === "string") {
     const auth = await getRequestSoundCloudAuthContext(req, res);
@@ -402,25 +572,44 @@ export default async function handler(
   if (!auth) auth = await refreshSoundCloudAuth(req, res);
   if (!auth) return res.status(401).json({ error: "Not authenticated" });
 
+  const preferCbc = prefersFairPlayCbc(
+    typeof req.headers["user-agent"] === "string" ? req.headers["user-agent"] : undefined,
+    req.query.drm,
+  );
+
   try {
-    let streamUrl: string;
+    let resolvedStream: ResolvedStream;
     try {
-      streamUrl = await getStreamUrl(trackId, auth);
+      resolvedStream = await getStreamUrl(trackId, auth, preferCbc);
     } catch (error: any) {
       if (error.response?.status !== 401) throw error;
       const refreshedAuth = await refreshSoundCloudAuth(req, res, { force: true });
       if (!refreshedAuth) throw error;
       auth = refreshedAuth;
-      streamUrl = await getStreamUrl(trackId, auth);
+      resolvedStream = await getStreamUrl(trackId, auth, preferCbc);
     }
 
     if (process.env.NODE_ENV === "development") {
-      console.info(`[SoundCloud] Resolved playback stream for track ${trackId}`);
+      console.info(
+        `[SoundCloud] Resolved playback stream for track ${trackId}${resolvedStream.drmProtected ? ` (${resolvedStream.drmProtocol})` : ""}`,
+      );
     }
 
     return res.status(200).json({
-      streamUrl: makeMediaProxyUrl(streamUrl),
+      streamUrl: makeMediaProxyUrl(resolvedStream.url),
       contentType: "application/vnd.apple.mpegurl",
+      drmProtected: resolvedStream.drmProtected,
+      ...(resolvedStream.drmProtected
+        ? {
+            drmProtocol: resolvedStream.drmProtocol,
+            licenseAuthToken: resolvedStream.licenseAuthToken,
+            drmSystems: {
+              widevineLicenseUrl: "/api/stream?licenseSystem=widevine",
+              playreadyLicenseUrl: "/api/stream?licenseSystem=playready",
+              fairplayLicenseUrl: "/api/stream?licenseSystem=fairplay",
+            },
+          }
+        : {}),
     });
   } catch (error: any) {
     const status = error.status || error.response?.status || 500;
@@ -430,9 +619,7 @@ export default async function handler(
     if (res.headersSent) return res.end();
     return res.status(status).json({
       error: providerMessage || "Failed to get stream",
-      ...(error.code === "DRM_PROTECTED"
-        ? { code: error.code, protocols: error.protocols }
-        : {}),
+      ...(error.code ? { code: error.code } : {}),
       stage: error.response?.config?.url?.includes("api-v2.soundcloud.com/tracks/")
         ? "v2 track lookup"
         : "transcoding resolution",

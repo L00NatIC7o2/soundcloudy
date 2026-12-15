@@ -1,5 +1,11 @@
 {
   "users": {
+    "193": {
+      "userId": 193,
+      "username": "SoundCloud",
+      "avatarUrl": "https://i1.sndcdn.com/avatars-69H9MhsAT5XDDltu-1X6yHw-large.jpg",
+      "permalink": "soundcloud"
+    },
     "127970095": {
       "userId": 127970095,
       "username": "Jayysoul",
@@ -18,17 +24,35 @@
       "avatarUrl": "https://i1.sndcdn.com/avatars-FepIvNvzhtkMN2V0-JR3nJA-large.jpg",
       "permalink": "kggn"
     },
+    "255055109": {
+      "userId": 255055109,
+      "username": "chromes",
+      "avatarUrl": "https://i1.sndcdn.com/avatars-zQm8a3mTK96GtT1h-K2DWFQ-large.jpg",
+      "permalink": "77chromes"
+    },
     "501093117": {
       "userId": 501093117,
       "username": "bleood",
       "avatarUrl": "https://i1.sndcdn.com/avatars-kxJrCV1i4H9HceFF-aS2j5g-large.jpg",
       "permalink": "bleoodbath"
     },
+    "703519302": {
+      "userId": 703519302,
+      "username": "lor",
+      "avatarUrl": "https://i1.sndcdn.com/avatars-Mrky7tHFd23r4axb-zmIjFw-large.jpg",
+      "permalink": "lorrific"
+    },
     "938316925": {
       "userId": 938316925,
       "username": "ivvys",
       "avatarUrl": "https://i1.sndcdn.com/avatars-IJlkkdPPRgQDtzBh-zkHK3w-large.jpg",
       "permalink": "h4blackasf"
+    },
+    "1124650861": {
+      "userId": 1124650861,
+      "username": "clueless",
+      "avatarUrl": "https://i1.sndcdn.com/avatars-lfyHSCiOKvT48Ug2-X8UbpA-large.jpg",
+      "permalink": "user-185041271"
     },
     "1175322499": {
       "userId": 1175322499,
@@ -53,6 +77,12 @@
       "username": "lifemocksart",
       "avatarUrl": "https://i1.sndcdn.com/avatars-sJFr6Tpe91hNdfNU-mnqGYg-large.jpg",
       "permalink": "lifemocksart1"
+    },
+    "1440299996": {
+      "userId": 1440299996,
+      "username": "bes10",
+      "avatarUrl": "https://i1.sndcdn.com/avatars-EtiFedZt3YprUtFj-Wh2z8A-large.jpg",
+      "permalink": "bes-yah"
     },
     "1686699134": {
       "userId": 1686699134,

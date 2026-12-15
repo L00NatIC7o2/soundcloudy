@@ -11,6 +11,11 @@ import {
   type TrackDetails,
 } from "../lib/trackDetails";
 import { getClientSocketUrl } from "../lib/runtimeConfig";
+import {
+  createSoundCloudHls,
+  formatSoundCloudHlsError,
+  type SoundCloudStreamPayload,
+} from "../lib/drmHls";
 
 interface PlayerProps {
   currentTrack: any;
@@ -136,6 +141,8 @@ const Player = memo(function Player({
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const primaryAudioRef = useRef<HTMLAudioElement | null>(null);
   const secondaryAudioRef = useRef<HTMLAudioElement | null>(null);
+  const drmAudioRef = useRef<HTMLAudioElement | null>(null);
+  const [isDrmActive, setIsDrmActive] = useState(false);
   const lastAudioSpectrumRef = useRef<number[]>([]);
   const [activeAudioSlot, setActiveAudioSlot] = useState<0 | 1>(0);
   const [crossfadeArtwork, setCrossfadeArtwork] = useState<string | null>(null);
@@ -282,6 +289,8 @@ const Player = memo(function Player({
       body: JSON.stringify({ trackId }),
     })
       .then(async (response) => {
+        // SoundCloud's v2 history endpoint intentionally returns 204.
+        if (response.status === 204) return;
         const result = await response.json().catch(() => ({}));
         if (response.status === 429) {
           const reset = Number(result?.reset ?? result?.rateLimit?.reset);
@@ -297,6 +306,9 @@ const Player = memo(function Player({
               soundCloudPlayReportsDisabledIndefinitely = true;
             }
           }
+        }
+        if (response.status === 401 || response.status === 403) {
+          soundCloudPlayReportsDisabledIndefinitely = true;
         }
         if (!response.ok || !result.success) {
           console.warn("SoundCloud play report was not accepted:", result);
@@ -362,7 +374,7 @@ const Player = memo(function Player({
       window.removeEventListener("focus", handleVisibilityRefresh);
       document.removeEventListener("visibilitychange", handleVisibilityRefresh);
     };
-  }, []);
+  }, [Boolean(currentTrack)]);
 
   useEffect(() => {
     if (!syncRoomId) return;
@@ -420,7 +432,10 @@ const Player = memo(function Player({
         if (audioRef.current && remoteOwner && remoteOwner !== deviceId) {
           audioRef.current.pause();
         }
-        setIsPlaying(remoteState.playing);
+        setIsPlaying(
+          remoteOwner === deviceId &&
+            Boolean(audioRef.current && !audioRef.current.paused),
+        );
       }
     };
 
@@ -530,8 +545,9 @@ const Player = memo(function Player({
             } else if (audioRef.current) {
               audioRef.current.currentTime = Number(command.position) || 0;
               if (command.shouldPlay !== false) {
-                void audioRef.current.play().catch(() => {});
-                setIsPlaying(true);
+                void audioRef.current.play().catch((error) => {
+                  console.error("Remote play command failed:", error);
+                });
               } else {
                 audioRef.current.pause();
                 setIsPlaying(false);
@@ -558,9 +574,10 @@ const Player = memo(function Player({
       }
       if (command === "play") {
         if (audioRef.current) {
-          void audioRef.current.play().catch(() => {});
+          void audioRef.current.play().catch((error) => {
+            console.error("Remote play command failed:", error);
+          });
         }
-        setIsPlaying(true);
       }
       if (command === "pause") {
         audioRef.current?.pause();
@@ -582,9 +599,104 @@ const Player = memo(function Player({
   const [isMuted, setIsMuted] = useState(false);
   const [isLiked, setIsLiked] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [audioProcessingUnlocked, setAudioProcessingUnlocked] = useState(false);
+  // A MediaElementSource replaces an audio element's normal output. Keep the
+  // direct, most reliable output path unless EQ, crossfade, or the settings
+  // analyzer actually needs a Web Audio graph.
+  const needsAudioProcessing =
+    audioProcessingUnlocked &&
+    (equalizer.enabled || crossfadeEnabled || Boolean(onAudioSpectrum));
   useEffect(() => {
-    audioRef.current = activeAudioSlot === 0 ? primaryAudioRef.current : secondaryAudioRef.current;
-  }, [activeAudioSlot, Boolean(currentTrack)]);
+    audioRef.current = isDrmActive
+      ? drmAudioRef.current
+      : activeAudioSlot === 0
+        ? primaryAudioRef.current
+        : secondaryAudioRef.current;
+  }, [activeAudioSlot, isDrmActive, Boolean(currentTrack)]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+
+    const applyOutputDevice = async (sinkId: string) => {
+      const targets = [
+        primaryAudioRef.current,
+        secondaryAudioRef.current,
+        drmAudioRef.current,
+      ].filter(Boolean) as HTMLAudioElement[];
+      try {
+        await Promise.all(
+          targets.map((audio) => {
+            const setSinkId = (audio as HTMLAudioElement & {
+              setSinkId?: (id: string) => Promise<void>;
+            }).setSinkId;
+            return setSinkId ? setSinkId.call(audio, sinkId) : Promise.resolve();
+          }),
+        );
+        const context = audioContextRef.current;
+        const setContextSinkId = (context as (AudioContext & {
+          setSinkId?: (id: string) => Promise<void>;
+        }) | null)?.setSinkId;
+        if (context && setContextSinkId) {
+          await setContextSinkId.call(context, sinkId);
+        }
+        window.dispatchEvent(
+          new CustomEvent("audio-output-result", { detail: { sinkId } }),
+        );
+      } catch (error) {
+        window.dispatchEvent(
+          new CustomEvent("audio-output-result", {
+            detail: {
+              sinkId,
+              error: error instanceof Error ? error.message : "Unable to change audio output",
+            },
+          }),
+        );
+      }
+    };
+
+    const handleOutputChange = (event: Event) => {
+      const sinkId = String((event as CustomEvent<{ sinkId?: string }>).detail?.sinkId || "default");
+      void applyOutputDevice(sinkId);
+    };
+
+    const handleOutputTest = async (event: Event) => {
+      const sinkId = String((event as CustomEvent<{ sinkId?: string }>).detail?.sinkId || "default");
+      try {
+        const context = new AudioContext();
+        const setSinkId = (context as AudioContext & {
+          setSinkId?: (id: string) => Promise<void>;
+        }).setSinkId;
+        if (setSinkId) await setSinkId.call(context, sinkId);
+        const oscillator = context.createOscillator();
+        const gain = context.createGain();
+        oscillator.frequency.value = 660;
+        gain.gain.setValueAtTime(0.0001, context.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.08, context.currentTime + 0.015);
+        gain.gain.exponentialRampToValueAtTime(0.0001, context.currentTime + 0.22);
+        oscillator.connect(gain).connect(context.destination);
+        await context.resume();
+        oscillator.start();
+        oscillator.stop(context.currentTime + 0.24);
+        oscillator.addEventListener("ended", () => void context.close());
+        window.dispatchEvent(new CustomEvent("audio-output-test-result", { detail: {} }));
+      } catch (error) {
+        window.dispatchEvent(
+          new CustomEvent("audio-output-test-result", {
+            detail: { error: error instanceof Error ? error.message : "Speaker test failed" },
+          }),
+        );
+      }
+    };
+
+    const storedSinkId = window.localStorage.getItem("soundcloudy_audio_output");
+    if (storedSinkId) void applyOutputDevice(storedSinkId);
+    window.addEventListener("audio-output-change", handleOutputChange as EventListener);
+    window.addEventListener("audio-output-test", handleOutputTest as EventListener);
+    return () => {
+      window.removeEventListener("audio-output-change", handleOutputChange as EventListener);
+      window.removeEventListener("audio-output-test", handleOutputTest as EventListener);
+    };
+  }, [Boolean(currentTrack)]);
 
   useEffect(() => {
     const audio = audioRef.current;
@@ -592,6 +704,8 @@ const Player = memo(function Player({
       typeof window === "undefined" ||
       !window.AudioContext
     ) return;
+
+    if (!needsAudioProcessing && !audioContextRef.current) return;
 
     if (!audio) {
       if (!currentTrack && audioContextRef.current) {
@@ -616,6 +730,15 @@ const Player = memo(function Player({
     }
     const context = audioContextRef.current || new AudioContext();
     audioContextRef.current = context;
+    const storedSinkId = window.localStorage.getItem("soundcloudy_audio_output");
+    const setContextSinkId = (context as AudioContext & {
+      setSinkId?: (id: string) => Promise<void>;
+    }).setSinkId;
+    if (storedSinkId && setContextSinkId) {
+      void setContextSinkId.call(context, storedSinkId).catch((error) => {
+        console.error("Failed to apply audio output to Web Audio:", error);
+      });
+    }
     const ensurePipeline = (element: HTMLAudioElement | null, active: boolean) => {
       if (!element || audioPipelinesRef.current.has(element)) return;
       const source = context.createMediaElementSource(element);
@@ -654,7 +777,13 @@ const Player = memo(function Player({
     };
     ensurePipeline(primaryAudioRef.current, activeAudioSlot === 0);
     ensurePipeline(secondaryAudioRef.current, activeAudioSlot === 1);
-  }, [Boolean(currentTrack), activeAudioSlot]);
+    if (isPlaying && context.state !== "running") {
+      void context.resume().catch(() => {
+        // The Play button reports a useful error if the host requires a new
+        // user gesture before audio processing can resume.
+      });
+    }
+  }, [Boolean(currentTrack), activeAudioSlot, needsAudioProcessing, isPlaying]);
   useEffect(() => {
     const analyser = audioRef.current
       ? audioPipelinesRef.current.get(audioRef.current)?.analyser
@@ -1385,8 +1514,9 @@ const Player = memo(function Player({
 
       setMediaActionHandler("play", () => {
         if (audioRef.current) {
-          void audioRef.current.play().catch(() => {});
-          setIsPlaying(true);
+          void audioRef.current.play().catch((error) => {
+            console.error("Media Session play error:", error);
+          });
         }
       });
 
@@ -1497,6 +1627,8 @@ const Player = memo(function Player({
       preloadedTrackRef.current = null;
       crossfadeStartedRef.current = false;
 
+      audioRef.current.pause();
+      setIsPlaying(false);
       setLoading(true);
       const shouldAutoPlay = track.remoteShouldPlay !== false;
       pendingRemoteSeekRef.current =
@@ -1535,11 +1667,32 @@ const Player = memo(function Player({
             },
           );
         }
-        const streamData = await streamEntry.promise;
-        if (cancelled || !audioRef.current) return;
+        const streamData: SoundCloudStreamPayload = await streamEntry.promise;
+        if (cancelled) return;
+
+        const isDrmTrack = Boolean(streamData.drmProtected);
+        const targetAudio = isDrmTrack
+          ? drmAudioRef.current
+          : activeAudioSlot === 0
+            ? primaryAudioRef.current
+            : secondaryAudioRef.current;
+        if (!targetAudio) return;
+
+        if (isDrmTrack) {
+          primaryAudioRef.current?.pause();
+          secondaryAudioRef.current?.pause();
+        } else if (drmAudioRef.current) {
+          drmAudioRef.current.pause();
+          drmAudioRef.current.removeAttribute("src");
+          drmAudioRef.current.load();
+        }
+
+        setIsDrmActive(isDrmTrack);
+        audioRef.current = targetAudio;
+        targetAudio.volume = isMuted ? 0 : volume;
 
         if (Hls.isSupported()) {
-          const hls = new Hls({
+          const hls = createSoundCloudHls(streamData, {
             maxBufferLength: 16,
             maxMaxBufferLength: 22,
             maxBufferSize: 12 * 1024 * 1024,
@@ -1547,34 +1700,53 @@ const Player = memo(function Player({
           });
           hlsRef.current = hls;
           hls.loadSource(streamData.streamUrl);
-          hls.attachMedia(audioRef.current);
+          hls.attachMedia(targetAudio);
           await new Promise<void>((resolve, reject) => {
-            hls.once(Hls.Events.MANIFEST_PARSED, () => resolve());
-            hls.once(Hls.Events.ERROR, (_event, data) => {
-              if (data.fatal) {
-                const reason = typeof data.reason === "string" ? `: ${data.reason}` : "";
-                reject(new Error(`${data.details || "HLS stream failed to load"}${reason}`));
-              }
+            let settled = false;
+            const handleStartupError = (_event: any, data: any) => {
+              if (!data.fatal || settled) return;
+              settled = true;
+              hls.off(Hls.Events.ERROR, handleStartupError);
+              reject(new Error(formatSoundCloudHlsError(data)));
+            };
+            hls.once(Hls.Events.MANIFEST_PARSED, () => {
+              if (settled) return;
+              settled = true;
+              hls.off(Hls.Events.ERROR, handleStartupError);
+              resolve();
             });
+            hls.on(Hls.Events.ERROR, handleStartupError);
+          });
+          hls.on(Hls.Events.ERROR, (_event, data) => {
+            if (!data.fatal) return;
+            const message = formatSoundCloudHlsError(data);
+            console.error("HLS fatal playback error:", message, data);
+            if (!cancelled) {
+              setIsPlaying(false);
+            }
           });
         } else if (
-          audioRef.current.canPlayType("application/vnd.apple.mpegurl")
+          targetAudio.canPlayType("application/vnd.apple.mpegurl")
         ) {
-          audioRef.current.src = streamData.streamUrl;
-          audioRef.current.load();
+          if (isDrmTrack) {
+            throw new Error(
+              "Encrypted DRM playback requires ManagedMediaSource/EME support in this browser.",
+            );
+          }
+          targetAudio.src = streamData.streamUrl;
+          targetAudio.load();
         } else {
           throw new Error("This device cannot play SoundCloud HLS streams");
         }
 
         if (shouldAutoPlay) {
           try {
-            await audioContextRef.current?.resume();
-            const playPromise = audioRef.current.play();
+            if (!isDrmTrack) {
+              await audioContextRef.current?.resume();
+            }
+            const playPromise = targetAudio.play();
             if (playPromise !== undefined) {
               playPromise
-                .then(() => {
-                  setIsPlaying(true);
-                })
                 .catch((error) => {
                   if (error?.name === "NotAllowedError") {
                     console.warn("Autoplay blocked for this device handoff.");
@@ -1595,7 +1767,7 @@ const Player = memo(function Player({
             }
           }
         } else {
-          audioRef.current.pause();
+          targetAudio.pause();
         }
       } catch (error: any) {
         if (cancelled) return;
@@ -1622,6 +1794,7 @@ const Player = memo(function Player({
   useEffect(() => {
     if (
       !currentTrack ||
+      isDrmActive ||
       !crossfadeEnabled ||
       !isPlaying ||
       !onNext ||
@@ -1677,8 +1850,8 @@ const Player = memo(function Player({
             },
           );
         }
-        const streamData = await streamEntry.promise;
-        if (cancelled) return;
+        const streamData: SoundCloudStreamPayload = await streamEntry.promise;
+        if (cancelled || streamData.drmProtected) return;
 
         let standbyHls: Hls | null = null;
         if (Hls.isSupported()) {
@@ -2130,13 +2303,30 @@ const Player = memo(function Player({
 
     if (!audioRef.current) return;
     setPlaybackOwnerDeviceId(deviceId);
-    if (isPlaying) {
+    // Track selection can happen before Chromium considers a user gesture
+    // active. Start with direct media output; a deliberate player control
+    // interaction safely enables the optional Web Audio graph afterwards.
+    setAudioProcessingUnlocked(true);
+    if (isPlaying && !audioRef.current.paused) {
       audioRef.current.pause();
+      setIsPlaying(false);
     } else {
-      void audioContextRef.current?.resume();
-      audioRef.current.play();
+      const startPlayback = async () => {
+        try {
+          await audioContextRef.current?.resume();
+          await audioRef.current?.play();
+        } catch (error: any) {
+          setIsPlaying(false);
+          console.error("Play error:", error);
+          alert(
+            `Could not start audio: ${
+              error instanceof Error ? error.message : "Unknown playback error"
+            }`,
+          );
+        }
+      };
+      void startPlayback();
     }
-    setIsPlaying(!isPlaying);
   };
 
   const emitPlaybackState = (force = false) => {
@@ -2364,6 +2554,30 @@ const Player = memo(function Player({
     handleTimeUpdate();
   };
 
+  const handleMediaPlaying = (event: SyntheticEvent<HTMLAudioElement>) => {
+    if (event.currentTarget === audioRef.current) setIsPlaying(true);
+  };
+
+  const handleMediaPaused = (event: SyntheticEvent<HTMLAudioElement>) => {
+    if (event.currentTarget === audioRef.current) setIsPlaying(false);
+  };
+
+  const handleMediaWaiting = (event: SyntheticEvent<HTMLAudioElement>) => {
+    if (event.currentTarget === audioRef.current) setIsPlaying(false);
+  };
+
+  const handleMediaError = (event: SyntheticEvent<HTMLAudioElement>) => {
+    if (event.currentTarget !== audioRef.current) return;
+    setIsPlaying(false);
+    const mediaError = event.currentTarget.error;
+    if (mediaError) {
+      console.error("Audio playback error:", {
+        code: mediaError.code,
+        message: mediaError.message,
+      });
+    }
+  };
+
   const handleSeek = (e: React.ChangeEvent<HTMLInputElement>) => {
     const newTime = parseFloat(e.target.value);
     if (audioRef.current) {
@@ -2380,6 +2594,7 @@ const Player = memo(function Player({
     }
     if (primaryAudioRef.current) primaryAudioRef.current.volume = newVolume;
     if (secondaryAudioRef.current) secondaryAudioRef.current.volume = newVolume;
+    if (drmAudioRef.current) drmAudioRef.current.volume = newVolume;
     if (newVolume === 0) {
       setIsMuted(true);
     } else if (isMuted) {
@@ -2393,11 +2608,13 @@ const Player = memo(function Player({
         audioRef.current.volume = volume;
         primaryAudioRef.current && (primaryAudioRef.current.volume = volume);
         secondaryAudioRef.current && (secondaryAudioRef.current.volume = volume);
+        drmAudioRef.current && (drmAudioRef.current.volume = volume);
         setIsMuted(false);
       } else {
         audioRef.current.volume = 0;
         primaryAudioRef.current && (primaryAudioRef.current.volume = 0);
         secondaryAudioRef.current && (secondaryAudioRef.current.volume = 0);
+        drmAudioRef.current && (drmAudioRef.current.volume = 0);
         setIsMuted(true);
       }
     }
@@ -2498,7 +2715,8 @@ const Player = memo(function Player({
     onQueueSelect(track, source, reorderedQueue);
   };
 
-  const handleTrackEnd = () => {
+  const handleTrackEnd = (event?: SyntheticEvent<HTMLAudioElement>) => {
+    if (event && event.currentTarget !== audioRef.current) return;
     if (crossfadeStartedRef.current) return;
     setIsPlaying(false);
     if (onTrackEnd) onTrackEnd();
@@ -2629,6 +2847,11 @@ const Player = memo(function Player({
         playsInline
         onTimeUpdate={handleTimeUpdate}
         onLoadedMetadata={handleLoadedMetadata}
+        onPlaying={handleMediaPlaying}
+        onPause={handleMediaPaused}
+        onWaiting={handleMediaWaiting}
+        onStalled={handleMediaWaiting}
+        onError={handleMediaError}
         onEnded={handleTrackEnd}
       />
       <audio
@@ -2637,9 +2860,32 @@ const Player = memo(function Player({
         playsInline
         onTimeUpdate={handleTimeUpdate}
         onLoadedMetadata={handleLoadedMetadata}
+        onPlaying={handleMediaPlaying}
+        onPause={handleMediaPaused}
+        onWaiting={handleMediaWaiting}
+        onStalled={handleMediaWaiting}
+        onError={handleMediaError}
         onEnded={handleTrackEnd}
       />
-      <div className="player-container player-desktop-shell" style={playerStyle}>
+      <audio
+        ref={drmAudioRef}
+        preload="auto"
+        playsInline
+        onTimeUpdate={handleTimeUpdate}
+        onLoadedMetadata={handleLoadedMetadata}
+        onPlaying={handleMediaPlaying}
+        onPause={handleMediaPaused}
+        onWaiting={handleMediaWaiting}
+        onStalled={handleMediaWaiting}
+        onError={handleMediaError}
+        onEnded={handleTrackEnd}
+      />
+      <div
+        className={`player-container player-desktop-shell ${
+          isPlaylistMenuOpen ? "has-playlist-menu" : ""
+        }`}
+        style={playerStyle}
+      >
         <div className="player-content">
           <div className="player-left">
             <div
@@ -2988,16 +3234,15 @@ const Player = memo(function Player({
             >
               <button
                 className="player-volume-btn"
-                onClick={() => setIsVolumePopoverOpen((open) => !open)}
-                title="Volume"
-                aria-label="Volume"
+                onClick={toggleMute}
+                title={isMuted || volume === 0 ? "Unmute" : "Mute"}
+                aria-label={isMuted || volume === 0 ? "Unmute" : "Mute"}
               >
                 {isMuted || volume === 0 ? (
-                  <img
-                    src="https://img.icons8.com/parakeet-line/48/mute.png"
-                    alt="Mute"
-                    className="player-volume-icon"
-                  />
+                  <svg className="player-volume-icon player-volume-icon-svg" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M4 10v4h4l5 4V6l-5 4H4Z" />
+                    <path d="m16 9 5 6m0-6-5 6" />
+                  </svg>
                 ) : volume < 0.33 ? (
                   <img
                     src="https://img.icons8.com/parakeet-line/48/low-volume.png"
@@ -4118,9 +4363,6 @@ const Player = memo(function Player({
 });
 
 export default Player;
-
-
-
 
 
 

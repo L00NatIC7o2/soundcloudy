@@ -2,6 +2,11 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import Hls from "hls.js";
 import io from "socket.io-client";
 import { getClientAppBase, getClientSocketUrl } from "../src/lib/runtimeConfig";
+import {
+  createSoundCloudHls,
+  formatSoundCloudHlsError,
+  type SoundCloudStreamPayload,
+} from "../src/lib/drmHls";
 
 type PlaybackState = {
   playing?: boolean;
@@ -262,26 +267,46 @@ export default function MobilePage() {
       const response = await fetch(
         `/api/stream?trackId=${encodeURIComponent(String(track.id))}`,
       );
-      const streamData = await response.json();
+      const streamData: SoundCloudStreamPayload = await response.json();
       if (!response.ok || !streamData.streamUrl) {
-        throw new Error(streamData.error || "SoundCloud did not return a stream URL");
+        throw new Error(
+          (streamData as any).error || "SoundCloud did not return a stream URL",
+        );
       }
 
       if (Hls.isSupported()) {
-        const hls = new Hls();
+        const hls = createSoundCloudHls(streamData);
         hlsRef.current = hls;
         hls.loadSource(streamData.streamUrl);
         hls.attachMedia(audioRef.current);
         await new Promise<void>((resolve, reject) => {
-          hls.once(Hls.Events.MANIFEST_PARSED, () => resolve());
-          hls.once(Hls.Events.ERROR, (_event, data) => {
-            if (data.fatal) {
-              const reason = typeof data.reason === "string" ? `: ${data.reason}` : "";
-              reject(new Error(`${data.details || "HLS stream failed to load"}${reason}`));
-            }
+          let settled = false;
+          const handleStartupError = (_event: any, data: any) => {
+            if (!data.fatal || settled) return;
+            settled = true;
+            hls.off(Hls.Events.ERROR, handleStartupError);
+            reject(new Error(formatSoundCloudHlsError(data)));
+          };
+          hls.once(Hls.Events.MANIFEST_PARSED, () => {
+            if (settled) return;
+            settled = true;
+            hls.off(Hls.Events.ERROR, handleStartupError);
+            resolve();
           });
+          hls.on(Hls.Events.ERROR, handleStartupError);
+        });
+        hls.on(Hls.Events.ERROR, (_event, data) => {
+          if (!data.fatal) return;
+          const message = formatSoundCloudHlsError(data);
+          setLocalPlaying(false);
+          setLocalError(message);
         });
       } else if (audioRef.current.canPlayType("application/vnd.apple.mpegurl")) {
+        if (streamData.drmProtected) {
+          throw new Error(
+            "Encrypted DRM playback requires ManagedMediaSource/EME support in this browser.",
+          );
+        }
         audioRef.current.src = streamData.streamUrl;
         audioRef.current.load();
       } else {

@@ -255,6 +255,9 @@ export default function SettingsView({
   const staticBackgroundCommitTimer = useRef<ReturnType<typeof setTimeout> | null>(
     null,
   );
+  const [audioOutputs, setAudioOutputs] = useState<MediaDeviceInfo[]>([]);
+  const [audioOutputId, setAudioOutputId] = useState("default");
+  const [audioOutputStatus, setAudioOutputStatus] = useState("");
   useEffect(
     () => () => {
       if (staticBackgroundCommitTimer.current) {
@@ -263,6 +266,45 @@ export default function SettingsView({
     },
     [],
   );
+
+  useEffect(() => {
+    if (!navigator.mediaDevices?.enumerateDevices) return;
+    const refreshOutputs = async () => {
+      try {
+        const devices = await navigator.mediaDevices.enumerateDevices();
+        setAudioOutputs(devices.filter((device) => device.kind === "audiooutput"));
+      } catch {
+        setAudioOutputs([]);
+      }
+    };
+    const stored = window.localStorage.getItem("soundcloudy_audio_output");
+    if (stored) setAudioOutputId(stored);
+    void refreshOutputs();
+    navigator.mediaDevices.addEventListener?.("devicechange", refreshOutputs);
+    return () => navigator.mediaDevices.removeEventListener?.("devicechange", refreshOutputs);
+  }, []);
+
+  const selectAudioOutput = (sinkId: string) => {
+    setAudioOutputId(sinkId);
+    setAudioOutputStatus("Switching output…");
+    window.localStorage.setItem("soundcloudy_audio_output", sinkId);
+    const receiveResult = (event: Event) => {
+      const detail = (event as CustomEvent<{ error?: string }>).detail;
+      setAudioOutputStatus(detail?.error || "Audio output selected");
+    };
+    window.addEventListener("audio-output-result", receiveResult as EventListener, { once: true });
+    window.dispatchEvent(new CustomEvent("audio-output-change", { detail: { sinkId } }));
+  };
+
+  const testAudioOutput = () => {
+    setAudioOutputStatus("Playing speaker test…");
+    const receiveResult = (event: Event) => {
+      const detail = (event as CustomEvent<{ error?: string }>).detail;
+      setAudioOutputStatus(detail?.error || "Speaker test sent");
+    };
+    window.addEventListener("audio-output-test-result", receiveResult as EventListener, { once: true });
+    window.dispatchEvent(new CustomEvent("audio-output-test", { detail: { sinkId: audioOutputId } }));
+  };
 
   return (
     <div className="settings-view">
@@ -313,6 +355,27 @@ export default function SettingsView({
           />
         </div>
         <EqualizerGraph equalizer={equalizer} onChange={onEqualizerChange} spectrum={spectrum} />
+        <div className="settings-select-row">
+          <span><strong>Audio output</strong><small>Choose the device Soundcloudy should use.</small></span>
+          <select
+            value={audioOutputId}
+            onChange={(event) => selectAudioOutput(event.target.value)}
+            aria-label="Audio output"
+          >
+            <option value="default">System default</option>
+            {audioOutputs.filter((device) => device.deviceId !== "default").map((device, index) => (
+              <option key={device.deviceId} value={device.deviceId}>
+                {device.label || `Output device ${index + 1}`}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="settings-update-actions">
+          <span className="settings-update-status" role="status">{audioOutputStatus}</span>
+          <button type="button" className="settings-action-button" onClick={testAudioOutput}>
+            Test speakers
+          </button>
+        </div>
         <div className="settings-disabled-row">
           <span><strong>Scrobbling</strong><small>Send your listening history to Last.fm.</small></span>
           <span className="settings-coming-soon">Coming soon</span>
