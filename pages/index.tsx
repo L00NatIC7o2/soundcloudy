@@ -1585,6 +1585,13 @@ export default function Home() {
       });
 
       if (!authCheckResponse.ok) {
+        if (authCheckResponse.status === 401) {
+          setIsAuthenticated(false);
+          setAuthenticatedUserId(null);
+          setViewingProfile(false);
+          await router.push("/login");
+          return;
+        }
         throw new Error("Auth check failed");
       }
 
@@ -1609,6 +1616,13 @@ export default function Home() {
       const profileData = await profileResponse.json();
 
       if (!profileResponse.ok) {
+        if (profileResponse.status === 401) {
+          setIsAuthenticated(false);
+          setAuthenticatedUserId(null);
+          setViewingProfile(false);
+          await router.push("/login");
+          return;
+        }
         throw new Error(profileData?.error || "Failed to fetch profile.");
       }
 

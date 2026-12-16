@@ -28,6 +28,7 @@ const getTransientStoredUser = async (
     !sessionState?.session ||
     !sessionState.tokens ||
     !failureInfo ||
+    failureInfo.rejected ||
     Date.now() - (failureInfo.lastFailedAt || 0) >= 30000
   ) {
     return null;
@@ -45,6 +46,7 @@ export default async function handler(
   req: NextApiRequest,
   res: NextApiResponse,
 ) {
+  res.setHeader("Cache-Control", "private, no-store");
   try {
     let auth = await getRequestSoundCloudAuthContext(req, res);
 

@@ -40,6 +40,7 @@ export default async function handler(
   req: NextApiRequest,
   res: NextApiResponse,
 ) {
+  res.setHeader("Cache-Control", "private, no-store");
   const { id } = req.query;
   let token = await requireSoundCloudAccessToken(req, res);
 

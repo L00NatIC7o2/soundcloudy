@@ -3,6 +3,10 @@ const { contextBridge, ipcRenderer } = require("electron");
 contextBridge.exposeInMainWorld("electronAPI", {
   togglePlayPause: () => ipcRenderer.send("player-toggle"),
   openExternal: (url) => ipcRenderer.invoke("open-external", url),
+  openSoundCloudLogin: (url) =>
+    ipcRenderer.invoke("soundcloud-login", url),
+  closeSoundCloudLogin: () =>
+    ipcRenderer.invoke("close-soundcloud-login"),
   getLocalNetworkUrl: () => ipcRenderer.invoke("get-local-network-url"),
   captureHistorySession: () => ipcRenderer.invoke("history-capture"),
   scrapeHistoryUrls: () => ipcRenderer.invoke("history-scrape"),

@@ -9,11 +9,21 @@ import {
   getPersonalDataCache,
   setPersonalDataCache,
 } from "../../apps/backend/src/server/cache/personalData";
-import { getSoundCloudWebClientId } from "../../src/server/soundcloud/webClientId";
 
 const DISCOVER_CACHE_TTL_MS = 15 * 60 * 1000;
-const FALLBACK_CLIENT_ID = "BecG5WJDDxYMffAfWcjJleNqrGyJyZhI";
-const FALLBACK_APP_VERSION = "1770366292";
+const getOAuthClientId = (token: string) => {
+  const payload = token.split(".")[1];
+  if (!payload) return null;
+  try {
+    const claims = JSON.parse(
+      Buffer.from(payload, "base64url").toString("utf8"),
+    );
+    return typeof claims.client_id === "string" ? claims.client_id : null;
+  } catch {
+    return null;
+  }
+};
+
 const fetchPersonalizedV2 = async (
   endpoint: string,
   token: string,
@@ -26,49 +36,27 @@ const fetchPersonalizedV2 = async (
     client_id: clientId,
     app_locale: appLocale,
     limit,
+    offset: 0,
     linked_partitioning: 1,
-    oauth_token: token,
   };
   if (appVersion) params.app_version = appVersion;
 
   const url = `https://api-v2.soundcloud.com${endpoint}`;
-  try {
-    return await axios.get(url, {
-      params,
-      headers: {
-        Authorization: `OAuth ${token}`,
-        Accept: "application/json, text/plain, */*",
-        "Accept-Language": "en-US,en;q=0.9",
-        "Device-Locale": "en-US",
-        "X-Client-Id": clientId,
-        Origin: "https://soundcloud.com",
-        Referer: "https://soundcloud.com/discover",
-        Cookie: `oauth_token=${encodeURIComponent(token)}`,
-        "User-Agent":
-          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/128.0.0.0 Safari/537.36",
-      },
-      timeout: 15000,
-    });
-  } catch (error: any) {
-    // Some v2 endpoints accept the OAuth token as a query parameter instead
-    // of (or in addition to) the Authorization header.
-    if (![401, 403].includes(error.response?.status)) throw error;
-    return axios.get(url, {
-      params,
-      headers: {
-        Accept: "application/json, text/plain, */*",
-        "Accept-Language": "en-US,en;q=0.9",
-        "Device-Locale": "en-US",
-        "X-Client-Id": clientId,
-        Origin: "https://soundcloud.com",
-        Referer: "https://soundcloud.com/discover",
-        Cookie: `oauth_token=${encodeURIComponent(token)}`,
-        "User-Agent":
-          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/128.0.0.0 Safari/537.36",
-      },
-      timeout: 15000,
-    });
-  }
+  return axios.get(url, {
+    params,
+    headers: {
+      Authorization: `OAuth ${token}`,
+      Accept: "application/json, text/javascript, */*; q=0.01",
+      "Accept-Language": "en-US,en;q=0.9",
+      "Device-Locale": "en-US",
+      "X-Client-Id": clientId,
+      Origin: "https://soundcloud.com",
+      Referer: "https://soundcloud.com/",
+      "User-Agent":
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/128.0.0.0 Safari/537.36",
+    },
+    timeout: 15000,
+  });
 };
 
 const getCollection = (data: any) =>
@@ -228,6 +216,7 @@ export default async function handler(
 
   const sessionState = await getStoredSoundCloudSession(req, res);
   const userId = sessionState?.session?.userId || sessionState?.tokens?.userId;
+  const webCredentials = await getRequestSoundCloudWebCredentials(req, res);
   const cachedDiscover = userId
     ? getPersonalDataCache<{ sections: any[] }>(userId, "discover")
     : undefined;
@@ -235,26 +224,23 @@ export default async function handler(
 
   const sections: any[] = [];
   const issues: Array<{ source: string; status: number | null; message: string }> = [];
-  const existingWebCredentials = await getRequestSoundCloudWebCredentials(
-    req,
-    res,
-  );
-  const fallbackClientId =
-    existingWebCredentials?.clientId ||
-    process.env.SOUNDCLOUD_V2_CLIENT_ID ||
-    process.env.SOUNDCLOUD_CLIENT_ID ||
-    FALLBACK_CLIENT_ID;
-  let clientId = fallbackClientId;
-  try {
-    clientId = await getSoundCloudWebClientId(fallbackClientId);
-  } catch (error: any) {
-    console.warn("Could not refresh SoundCloud web client ID:", error.message);
-  }
+  const clientId = getOAuthClientId(token);
   const appVersion =
-    existingWebCredentials?.appVersion ||
-    process.env.SOUNDCLOUD_APP_VERSION ||
-    FALLBACK_APP_VERSION;
-  const appLocale = existingWebCredentials?.appLocale || "en";
+    webCredentials?.appVersion || process.env.SOUNDCLOUD_APP_VERSION || null;
+  if (!clientId || !appVersion) {
+    return res.status(503).json({
+      error:
+        "Current SoundCloud Discover client credentials are unavailable for this request.",
+      sections,
+    });
+  }
+  const appLocale = "en";
+  console.info("SoundCloud Discover request config:", {
+    clientId,
+    appVersion,
+    appLocale,
+    credentialSource: "current_soundcloud_web_config",
+  });
 
   // Fetch the same personalized selection rows the SoundCloud Discover page
   // displays, directly from v2. This keeps the user's auth in the API request

@@ -146,10 +146,24 @@ const requestDiscoverSections = async (): Promise<DiscoverSection[]> => {
       if (Array.isArray(electronData?.sections) && electronData.sections.length) {
         data = electronData;
       } else if (electronData?.error) {
-        console.warn("Electron Discover session request failed:", electronData.error);
+        console.warn("Electron Discover session request failed:", {
+          error: electronData.error,
+          status: electronData.status || null,
+          credentialsCaptured: electronData.credentialsCaptured ?? null,
+          clientId: electronData.clientId || null,
+          appVersion: electronData.appVersion || null,
+          authorizationHeaderPresent:
+            electronData.authorizationHeaderPresent ?? null,
+          authorizationScheme: electronData.authorizationScheme || null,
+        });
+        const status = electronData.status
+          ? ` (HTTP ${electronData.status})`
+          : "";
+        throw new Error(`${electronData.error}${status}`);
       }
     } catch (error) {
       console.warn("Electron Discover request failed:", error);
+      throw error;
     }
   }
 

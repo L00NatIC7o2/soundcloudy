@@ -14,9 +14,11 @@ const path = require("path");
 const http = require("http");
 const os = require("os");
 const { spawn } = require("child_process");
+const { createHash } = require("crypto");
 const { autoUpdater } = require("electron-updater");
 
 let mainWindow = null;
+let soundCloudLoginWindow = null;
 let tray = null;
 let isQuitting = false;
 let serverProcess = null;
@@ -36,7 +38,6 @@ const REMOTE_SOCKET_URL =
   process.env.NEXT_PUBLIC_SOCKET_URL || REMOTE_API_URL;
 const FALLBACK_CLIENT_ID = "BecG5WJDDxYMffAfWcjJleNqrGyJyZhI";
 const FALLBACK_APP_VERSION = "1770366292";
-
 let cachedCredentials = null;
 
 const loadCachedCredentials = () => {
@@ -108,6 +109,20 @@ const getLocalAuthToken = async () => {
     return null;
   }
 };
+
+const getOAuthClientId = (token) => {
+  const payload = token.split(".")[1];
+  if (!payload) return null;
+  try {
+    const claims = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
+    return typeof claims.client_id === "string" ? claims.client_id : null;
+  } catch (_error) {
+    return null;
+  }
+};
+
+const getCredentialFingerprint = (token) =>
+  createHash("sha256").update(token).digest("hex").slice(0, 12);
 
 const fetchPlayHistoryViaWebSession = async () => {
   const token = await getLocalAuthToken();
@@ -408,9 +423,102 @@ const fetchPlayHistoryViaWebSession = async () => {
   }
 };
 
-const fetchDiscoverSelectionsViaWebSession = async () => {
-  const token = await getLocalAuthToken();
-  if (!token) return { error: "Not authenticated" };
+const DISCOVER_SESSION_PARTITION = "persist:soundcloud-discover";
+let discoverLoginWindow = null;
+let discoverLoginPromise = null;
+
+const getDiscoverWebToken = async () => {
+  const soundcloudSession = require("electron").session.fromPartition(
+    DISCOVER_SESSION_PARTITION,
+  );
+  const getCookieToken = async () => {
+    const cookieSets = await Promise.all([
+      soundcloudSession.cookies.get({ url: "https://soundcloud.com/" }),
+      soundcloudSession.cookies.get({ url: "https://api-v2.soundcloud.com/" }),
+    ]);
+    const tokenCookie = cookieSets
+      .flat()
+      .find(
+        (cookie) =>
+          cookie.name === "oauth_token" &&
+          cookie.value &&
+          (!cookie.expirationDate ||
+            cookie.expirationDate > Date.now() / 1000),
+      );
+    return tokenCookie?.value || null;
+  };
+  const currentToken = await getCookieToken();
+  if (currentToken) return currentToken;
+  if (discoverLoginPromise) return await discoverLoginPromise;
+
+  discoverLoginPromise = new Promise((resolve) => {
+    let settled = false;
+    let loginTimeout;
+    const finish = (token) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(loginTimeout);
+      soundcloudSession.cookies.removeListener("changed", onCookieChanged);
+      if (token && discoverLoginWindow && !discoverLoginWindow.isDestroyed()) {
+        discoverLoginWindow.close();
+      }
+      resolve(token);
+    };
+    const onCookieChanged = (_event, cookie, _cause, removed) => {
+      if (
+        !removed &&
+        cookie.name === "oauth_token" &&
+        cookie.domain.endsWith("soundcloud.com") &&
+        cookie.value
+      ) {
+        finish(cookie.value);
+      }
+    };
+    soundcloudSession.cookies.on("changed", onCookieChanged);
+
+    if (!discoverLoginWindow || discoverLoginWindow.isDestroyed()) {
+      discoverLoginWindow = new BrowserWindow({
+        width: 1100,
+        height: 800,
+        show: true,
+        autoHideMenuBar: true,
+        webPreferences: {
+          partition: DISCOVER_SESSION_PARTITION,
+          contextIsolation: true,
+          nodeIntegration: false,
+        },
+      });
+      discoverLoginWindow.once("closed", () => {
+        discoverLoginWindow = null;
+        finish(null);
+      });
+      discoverLoginWindow
+        .loadURL("https://soundcloud.com/discover")
+        .catch(() => finish(null));
+    } else {
+      discoverLoginWindow.show();
+      discoverLoginWindow.focus();
+    }
+
+    loginTimeout = setTimeout(() => finish(null), 180_000);
+  });
+  try {
+    return await discoverLoginPromise;
+  } finally {
+    discoverLoginPromise = null;
+  }
+};
+
+const fetchDiscoverSelectionsViaWebSession = async (webLoginRetry = false) => {
+  const appToken = await getLocalAuthToken();
+  if (!appToken) return { error: "Not authenticated" };
+  const authToken = await getDiscoverWebToken();
+  if (!authToken) {
+    return {
+      error:
+        "A separate SoundCloud web sign-in is required for Discover. Sign in in the opened SoundCloud window, then retry.",
+    };
+  }
 
   const discoverWindow = new BrowserWindow({
     width: 1100,
@@ -418,90 +526,369 @@ const fetchDiscoverSelectionsViaWebSession = async () => {
     show: false,
     autoHideMenuBar: true,
     webPreferences: {
+      partition: DISCOVER_SESSION_PARTITION,
       contextIsolation: true,
       nodeIntegration: false,
     },
   });
+  let discoverSession = null;
+  let discoverRequestFilter = null;
+  let discoverHeadersFilter = null;
+  let discoverResponseFilter = null;
+  let retryWithFreshWebLogin = false;
+  let output;
 
   try {
     const session = discoverWindow.webContents.session;
-    const existingWebToken = await session.cookies.get({
-      name: "oauth_token",
-      domain: ".soundcloud.com",
-    });
-    const authToken = existingWebToken?.[0]?.value || token;
-    const cookie = {
-      name: "oauth_token",
-      value: authToken,
-      path: "/",
-      httpOnly: false,
-      secure: true,
-      sameSite: "no_restriction",
-      domain: ".soundcloud.com",
+    discoverSession = session;
+    const webContents = discoverWindow.webContents;
+    const tokenFingerprint = getCredentialFingerprint(authToken);
+    const appTokenFingerprint = getCredentialFingerprint(appToken);
+    const requestFilter = {
+      urls: ["https://api-v2.soundcloud.com/mixed-selections*"],
     };
-
-    await session.cookies.set({ url: "https://soundcloud.com", ...cookie });
-    await session.cookies.set({ url: "https://api-v2.soundcloud.com", ...cookie });
-    await discoverWindow.loadURL("https://soundcloud.com/discover", {
-      userAgent:
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36",
+    discoverRequestFilter = requestFilter;
+    const headersFilter = {
+      urls: ["https://api-v2.soundcloud.com/mixed-selections*"],
+    };
+    discoverHeadersFilter = headersFilter;
+    const responseFilter = {
+      urls: ["https://api-v2.soundcloud.com/mixed-selections*"],
+    };
+    discoverResponseFilter = responseFilter;
+    const capturedDiscoverRequest = {
+      requestId: null,
+      url: null,
+      clientId: null,
+      appVersion: null,
+      headers: {},
+      status: null,
+      networkError: null,
+    };
+    let resolveDiscoverRequest;
+    const discoverRequestObserved = new Promise((resolve) => {
+      resolveDiscoverRequest = resolve;
     });
+    let resolveDiscoverHeaders;
+    const discoverHeadersObserved = new Promise((resolve) => {
+      resolveDiscoverHeaders = resolve;
+    });
+    let resolveDiscoverResponse;
+    const discoverResponseObserved = new Promise((resolve) => {
+      resolveDiscoverResponse = resolve;
+    });
+    console.info("[SoundCloud] Discover using separate SoundCloud web session", {
+      webTokenFingerprint: tokenFingerprint,
+      appTokenFingerprint,
+      tokenSource: "soundcloud_web_session",
+      tokenClientId: getOAuthClientId(authToken),
+    });
+    session.webRequest.onBeforeRequest(
+      requestFilter,
+      (details, callback) => {
+        const requestUrl = new URL(details.url);
+        const clientId = requestUrl.searchParams.get("client_id");
+        const appVersion = requestUrl.searchParams.get("app_version");
+        if (
+          details.method === "GET" &&
+          !capturedDiscoverRequest.requestId &&
+          clientId &&
+          appVersion
+        ) {
+          capturedDiscoverRequest.requestId = details.id;
+          capturedDiscoverRequest.url = details.url;
+          capturedDiscoverRequest.clientId = clientId;
+          capturedDiscoverRequest.appVersion = appVersion;
+          resolveDiscoverRequest();
+        }
+        callback({});
+      },
+    );
+    session.webRequest.onBeforeSendHeaders(
+      headersFilter,
+      (details, callback) => {
+        if (details.id !== capturedDiscoverRequest.requestId) {
+          callback({ requestHeaders: details.requestHeaders });
+          return;
+        }
+        const requestHeaders = details.requestHeaders || {};
+        for (const [name, value] of Object.entries(requestHeaders)) {
+          if (
+            ["authorization", "x-client-id", "accept", "accept-language", "origin", "referer", "device-locale"].includes(
+              name.toLowerCase(),
+            ) &&
+            typeof value === "string"
+          ) {
+            capturedDiscoverRequest.headers[name] = value;
+          }
+        }
+        resolveDiscoverHeaders();
+        callback({ requestHeaders });
+      },
+    );
+    session.webRequest.onCompleted(responseFilter, (details) => {
+      if (details.id !== capturedDiscoverRequest.requestId) return;
+      capturedDiscoverRequest.status = details.statusCode;
+      resolveDiscoverResponse();
+    });
+    session.webRequest.onErrorOccurred(responseFilter, (details) => {
+      if (details.id !== capturedDiscoverRequest.requestId) return;
+      capturedDiscoverRequest.networkError = details.error;
+      resolveDiscoverResponse();
+    });
+    let resolveFinalLoad;
+    let rejectFinalLoad;
+    let finalLoadSettled = false;
+    const finalLoad = new Promise((resolve, reject) => {
+      resolveFinalLoad = resolve;
+      rejectFinalLoad = reject;
+    });
+    finalLoad.catch(() => {});
+    const settleFinalLoad = (callback, value) => {
+      if (finalLoadSettled) return;
+      finalLoadSettled = true;
+      callback(value);
+    };
+    const onDidFinishLoad = () => settleFinalLoad(resolveFinalLoad);
+    const onDidFailLoad = (
+      _event,
+      errorCode,
+      errorDescription,
+      validatedURL,
+      isMainFrame,
+    ) => {
+      if (!isMainFrame || errorCode === -3) return;
+      settleFinalLoad(
+        rejectFinalLoad,
+        new Error(
+          `Discover page failed to load: ${errorDescription} (${errorCode}) at ${validatedURL}`,
+        ),
+      );
+    };
+    webContents.on("did-finish-load", onDidFinishLoad);
+    webContents.on("did-fail-load", onDidFailLoad);
+    let loadTimeout;
+    try {
+      await discoverWindow.loadURL("https://soundcloud.com/discover", {
+        userAgent:
+          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36",
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      const wasAborted =
+        error?.code === "ERR_ABORTED" ||
+        error?.errno === -3 ||
+        /ERR_ABORTED\s*\(-3\)/.test(message);
+      if (!wasAborted) throw error;
 
-    const result = await discoverWindow.webContents.executeJavaScript(
-      `(() => {
-        const token = ${JSON.stringify(authToken)};
-        const clientId = ${JSON.stringify(getPlayHistoryClientId())};
-        const appVersion = ${JSON.stringify(getPlayHistoryAppVersion())};
-        const appLocale = ${JSON.stringify(PLAY_HISTORY_APP_LOCALE)};
-        const resources = performance.getEntriesByType("resource").map((entry) => entry.name);
-        const observedUrl = resources.reverse().find((url) =>
-          url.includes("api-v2.soundcloud.com/mixed-selections")
-        );
-        const params = new URLSearchParams({
-          client_id: clientId,
-          app_version: appVersion,
-          app_locale: appLocale,
-          limit: "10",
-          linked_partitioning: "1",
-          oauth_token: token
-        });
-        const url = observedUrl ||
-          "https://api-v2.soundcloud.com/mixed-selections?" + params.toString();
-        return fetch(url, {
-          credentials: "include",
-          cache: "no-store",
-          headers: {
-            Accept: "application/json, text/plain, */*",
-            Authorization: "OAuth " + token,
-            "X-Client-Id": clientId
-          }
-        }).then(async (response) => {
-          const text = await response.text();
-          let data = null;
-          try { data = JSON.parse(text); } catch (_error) {}
-          if (!response.ok) {
-            return { error: "SoundCloud rejected Discover request", status: response.status };
-          }
-          const sections = (data?.collection || []).map((selection) => ({
+      console.info(
+        "[SoundCloud] Discover navigation was interrupted; waiting for its final page load",
+      );
+      await Promise.race([
+        finalLoad,
+        new Promise((_, reject) => {
+          loadTimeout = setTimeout(
+            () =>
+              reject(
+                new Error(
+                  "Discover page did not finish loading after navigation was interrupted",
+                ),
+              ),
+            15000,
+          );
+        }),
+      ]);
+    } finally {
+      clearTimeout(loadTimeout);
+      webContents.removeListener("did-finish-load", onDidFinishLoad);
+      webContents.removeListener("did-fail-load", onDidFailLoad);
+    }
+
+    let discoverRequestTimeout;
+    try {
+      await Promise.race([
+        discoverRequestObserved,
+        new Promise((resolve) => {
+          discoverRequestTimeout = setTimeout(resolve, 5000);
+        }),
+      ]);
+    } finally {
+      clearTimeout(discoverRequestTimeout);
+    }
+    if (capturedDiscoverRequest.url) {
+      let responseTimeout;
+      try {
+        await Promise.race([
+          discoverHeadersObserved,
+          new Promise((resolve) => {
+            responseTimeout = setTimeout(resolve, 2000);
+          }),
+        ]);
+      } finally {
+        clearTimeout(responseTimeout);
+      }
+      let completionTimeout;
+      try {
+        await Promise.race([
+          discoverResponseObserved,
+          new Promise((resolve) => {
+            completionTimeout = setTimeout(resolve, 5000);
+          }),
+        ]);
+      } finally {
+        clearTimeout(completionTimeout);
+      }
+    }
+
+    let result;
+    if (!capturedDiscoverRequest.url) {
+      result = {
+        error: "No mixed-selections request was observed while loading Discover",
+        clientId: capturedDiscoverRequest.clientId,
+        appVersion: capturedDiscoverRequest.appVersion,
+      };
+    } else if (
+      !capturedDiscoverRequest.clientId ||
+      !capturedDiscoverRequest.appVersion
+    ) {
+      result = {
+        error: "Could not capture Discover client credentials from the web session",
+        clientId: capturedDiscoverRequest.clientId,
+        appVersion: capturedDiscoverRequest.appVersion,
+      };
+    } else {
+      const response = await fetch(capturedDiscoverRequest.url, {
+        headers: capturedDiscoverRequest.headers,
+        signal: AbortSignal.timeout(15000),
+      });
+      const text = await response.text();
+      let data = null;
+      try {
+        data = JSON.parse(text);
+      } catch (_error) {
+        data = null;
+      }
+
+      if (!response.ok) {
+        result = {
+          error:
+            data?.message ||
+            data?.error_description ||
+            data?.errors?.[0]?.error_message ||
+            "SoundCloud rejected Discover request",
+          status: response.status,
+          clientId: capturedDiscoverRequest.clientId,
+          appVersion: capturedDiscoverRequest.appVersion,
+        };
+      } else {
+        const sections = (data?.collection || [])
+          .map((selection) => ({
             title: selection.title || selection.name || "For You",
             items: Array.isArray(selection.items?.collection)
               ? selection.items.collection
-              : Array.isArray(selection.items) ? selection.items : []
-          })).filter((section) => section.items.length);
-          return { sections };
-        }).catch((error) => ({ error: error?.message || "Discover request failed" }));
-      })();`,
-      true,
+              : Array.isArray(selection.items)
+                ? selection.items
+                : [],
+          }))
+          .filter((section) => section.items.length);
+        result = {
+          sections,
+          clientId: capturedDiscoverRequest.clientId,
+          appVersion: capturedDiscoverRequest.appVersion,
+        };
+      }
+    }
+    const pageAuthorization = Object.entries(
+      capturedDiscoverRequest.headers,
+    ).find(([name]) => name.toLowerCase() === "authorization")?.[1];
+    const pageAuthorizationToken = pageAuthorization?.replace(
+      /^(?:OAuth|Bearer)\s+/i,
+      "",
     );
-    return result && Array.isArray(result.sections)
+    const pageAuthorizationFingerprint = pageAuthorizationToken
+      ? getCredentialFingerprint(pageAuthorizationToken)
+      : null;
+    if (result?.error) {
+      console.warn("[SoundCloud] Discover request rejected:", {
+        status: result.status || null,
+        pageRequestStatus: capturedDiscoverRequest.status,
+        pageRequestNetworkError: capturedDiscoverRequest.networkError,
+        authorizationHeaderPresent: Boolean(
+          capturedDiscoverRequest.headers.Authorization ||
+            capturedDiscoverRequest.headers.authorization,
+        ),
+        authorizationScheme:
+          pageAuthorization?.split(/\s+/, 1)[0] || null,
+        pageAuthorizationFingerprint,
+        pageAuthorizationMatchesWebToken:
+          pageAuthorizationFingerprint === tokenFingerprint,
+        pageAuthorizationMatchesAppToken:
+          pageAuthorizationFingerprint === appTokenFingerprint,
+        clientId: result.clientId,
+        appVersion: result.appVersion,
+        webTokenFingerprint: tokenFingerprint,
+        error: result.error,
+      });
+      if (result.status === 401 && !webLoginRetry) {
+        const cookies = await session.cookies.get({
+          name: "oauth_token",
+          domain: ".soundcloud.com",
+        });
+        for (const cookie of cookies) {
+          const domain = cookie.domain.replace(/^\./, "");
+          await session.cookies.remove(
+            `https://${domain}${cookie.path || "/"}`,
+            cookie.name,
+          );
+        }
+        retryWithFreshWebLogin = true;
+      }
+    } else {
+      console.info("[SoundCloud] Discover request used active session configuration", {
+        clientId: result?.clientId,
+        appVersion: result?.appVersion,
+        webTokenFingerprint: tokenFingerprint,
+        pageRequestStatus: capturedDiscoverRequest.status,
+        pageRequestNetworkError: capturedDiscoverRequest.networkError,
+        authorizationHeaderPresent: Boolean(pageAuthorization),
+        pageAuthorizationFingerprint,
+        pageAuthorizationMatchesWebToken:
+          pageAuthorizationFingerprint === tokenFingerprint,
+        pageAuthorizationMatchesAppToken:
+          pageAuthorizationFingerprint === appTokenFingerprint,
+      });
+    }
+    output = result && Array.isArray(result.sections)
       ? result
       : {
           error: result?.error || "SoundCloud returned no Discover selections",
           status: result?.status || null,
+          credentialsCaptured: Boolean(result?.credentialsCaptured),
         };
   } finally {
+    if (discoverSession && discoverRequestFilter) {
+      discoverSession.webRequest.onBeforeRequest(
+        discoverRequestFilter,
+        null,
+      );
+    }
+    if (discoverSession && discoverHeadersFilter) {
+      discoverSession.webRequest.onBeforeSendHeaders(
+        discoverHeadersFilter,
+        null,
+      );
+    }
+    if (discoverSession && discoverResponseFilter) {
+      discoverSession.webRequest.onCompleted(discoverResponseFilter, null);
+      discoverSession.webRequest.onErrorOccurred(discoverResponseFilter, null);
+    }
     discoverWindow.destroy();
   }
+
+  if (retryWithFreshWebLogin) {
+    return await fetchDiscoverSelectionsViaWebSession(true);
+  }
+  return output;
 };
 
 const openHistoryLoginWindow = async () => {
@@ -1397,6 +1784,83 @@ ipcMain.handle("window-is-maximized", () => {
 ipcMain.handle("open-external", (_event, url) => {
   if (typeof url !== "string") return;
   shell.openExternal(url);
+});
+
+ipcMain.handle("soundcloud-login", async (_event, loginUrl) => {
+  if (typeof loginUrl !== "string") {
+    throw new Error("Invalid SoundCloud login URL");
+  }
+
+  const parsedUrl = new URL(loginUrl);
+  const isLoopbackHost = ["localhost", "127.0.0.1", "::1"].includes(
+    parsedUrl.hostname,
+  );
+  const configuredAuthHost = new URL(REMOTE_API_URL).hostname;
+  if (
+    parsedUrl.pathname !== "/api/auth/start" ||
+    !parsedUrl.searchParams.has("connect_code") ||
+    (parsedUrl.protocol !== "https:" &&
+      !(parsedUrl.protocol === "http:" && isLoopbackHost)) ||
+    (parsedUrl.hostname !== configuredAuthHost && !isLoopbackHost)
+  ) {
+    throw new Error("Untrusted SoundCloud login URL");
+  }
+
+  if (
+    soundCloudLoginWindow &&
+    !soundCloudLoginWindow.isDestroyed()
+  ) {
+    soundCloudLoginWindow.show();
+    soundCloudLoginWindow.focus();
+    return { ok: true };
+  }
+
+  const loginWindow = new BrowserWindow({
+    width: 720,
+    height: 760,
+    minWidth: 560,
+    minHeight: 640,
+    show: true,
+    center: true,
+    autoHideMenuBar: true,
+    parent:
+      mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined,
+    modal: Boolean(mainWindow && !mainWindow.isDestroyed()),
+    webPreferences: {
+      partition: DISCOVER_SESSION_PARTITION,
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+  soundCloudLoginWindow = loginWindow;
+  loginWindow.once("closed", () => {
+    if (soundCloudLoginWindow === loginWindow) {
+      soundCloudLoginWindow = null;
+    }
+  });
+  loginWindow.webContents.setWindowOpenHandler(({ url }) => {
+    const target = new URL(url);
+    if (
+      target.protocol === "https:" &&
+      (target.hostname === "soundcloud.com" ||
+        target.hostname.endsWith(".soundcloud.com"))
+    ) {
+      return { action: "allow" };
+    }
+    return { action: "deny" };
+  });
+
+  await loginWindow.loadURL(parsedUrl.toString());
+  return { ok: true };
+});
+
+ipcMain.handle("close-soundcloud-login", (event) => {
+  if (event.sender !== mainWindow?.webContents) {
+    throw new Error("Only the app window can close the SoundCloud login");
+  }
+  if (soundCloudLoginWindow && !soundCloudLoginWindow.isDestroyed()) {
+    soundCloudLoginWindow.close();
+  }
 });
 
 ipcMain.handle("get-local-network-url", () => {

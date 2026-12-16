@@ -19,7 +19,7 @@ type RefreshResult = {
   accessToken: string;
   refreshToken: string;
   expiresIn: number;
-} | { rejected: true } | null;
+} | { rejected: true; reason?: string } | null;
 
 type StoredUserTokens = {
   userId: string;
@@ -38,6 +38,12 @@ type StoredAppSession = {
   lastSeenAt: number;
 };
 
+type SessionRefreshFailure = {
+  count: number;
+  lastFailedAt: number;
+  rejected?: boolean;
+};
+
 declare global {
   var __SC_USER_TOKENS: Map<string, StoredUserTokens> | undefined;
   var __SC_APP_SESSIONS: Map<string, StoredAppSession> | undefined;
@@ -45,9 +51,7 @@ declare global {
   var __SC_AUTH_REFRESH_LOCKS:
     | Map<string, Promise<SoundCloudAuthContext | null>>
     | undefined;
-  var __SC_SESSION_REFRESH_FAILURES:
-    | Map<string, { count: number; lastFailedAt: number }>
-    | undefined;
+  var __SC_SESSION_REFRESH_FAILURES: Map<string, SessionRefreshFailure> | undefined;
 }
 
 const SESSION_COOKIE = "soundcloudy_session";
@@ -82,7 +86,7 @@ const getSessionRefreshFailures = () => {
   if (!globalThis.__SC_SESSION_REFRESH_FAILURES) {
     globalThis.__SC_SESSION_REFRESH_FAILURES = new Map<
       string,
-      { count: number; lastFailedAt: number }
+      SessionRefreshFailure
     >();
   }
   return globalThis.__SC_SESSION_REFRESH_FAILURES;
@@ -96,7 +100,11 @@ export const getSessionRefreshFailureInfo = (sessionId?: string) => {
   if (!sessionId) return null;
   const entry = getSessionRefreshFailures().get(sessionId);
   if (!entry) return null;
-  return { count: entry.count, lastFailedAt: entry.lastFailedAt };
+  return {
+    count: entry.count,
+    lastFailedAt: entry.lastFailedAt,
+    rejected: entry.rejected === true,
+  };
 };
 
 const getHeaderValue = (header?: string | string[]) =>
@@ -450,6 +458,7 @@ export const establishSoundCloudSession = async (
     existingSession && existingSession.userId === user.userId
       ? existingSession
       : createAppSession(user.userId);
+  getSessionRefreshFailures().delete(session.sessionId);
 
   setSoundCloudSessionCookie(res, session.sessionId);
   setSoundCloudAuthCookies(
@@ -510,13 +519,21 @@ export const refreshSoundCloudTokenValue = async (
         new URL(`http://${requestHost}`).hostname,
       )
     : false;
+  const configuredApiIsLoopback = configuredApiBase
+    ? ["localhost", "127.0.0.1", "::1"].includes(
+        new URL(configuredApiBase).hostname,
+      )
+    : false;
+  const clientId = process.env.SOUNDCLOUD_CLIENT_ID;
+  const clientSecret = process.env.SOUNDCLOUD_CLIENT_SECRET;
 
-  if (configuredApiBase && isLoopbackRequest) {
+  if (configuredApiBase && isLoopbackRequest && !configuredApiIsLoopback) {
     console.info("Relaying SoundCloud OAuth refresh credential", {
       credentialType: "oauth_refresh_token",
       grantType: "refresh_token",
       endpoint: "https://secure.soundcloud.com/oauth/token",
       fingerprint: getSoundCloudCredentialFingerprint(refreshToken),
+      refreshAuthority: "configured_auth_backend",
     });
     const response = await fetch(`${configuredApiBase}/api/auth/refresh`, {
       method: "POST",
@@ -527,10 +544,14 @@ export const refreshSoundCloudTokenValue = async (
     });
 
     if ([400, 401].includes(response.status)) {
+      const errorBody = await response.json().catch(() => null);
+      const reason =
+        typeof errorBody?.error === "string" ? errorBody.error : undefined;
       console.warn("Hosted SoundCloud refresh backend rejected the credential", {
         status: response.status,
+        reason,
       });
-      return { rejected: true };
+      return { rejected: true, reason };
     }
 
     if (!response.ok) {
@@ -583,9 +604,6 @@ export const refreshSoundCloudTokenValue = async (
       expiresIn: 3600,
     };
   }
-
-  const clientId = process.env.SOUNDCLOUD_CLIENT_ID;
-  const clientSecret = process.env.SOUNDCLOUD_CLIENT_SECRET;
 
   if (!refreshToken || !clientId || !clientSecret) {
     return null;
@@ -645,7 +663,10 @@ export const refreshSoundCloudTokenValue = async (
             status,
             error: oauthError || null,
           });
-          return { rejected: true as const };
+          return {
+            rejected: true as const,
+            reason: oauthError || `http_${status}`,
+          };
         }
 
         throw error;
@@ -899,17 +920,37 @@ export const refreshSoundCloudAuth = async (
     if (refreshed && "rejected" in refreshed) {
       sessionId = req.cookies[SESSION_COOKIE];
       const userId = sessionState?.session?.userId;
-      console.warn(
-        "refreshSoundCloudAuth - SoundCloud rejected the refresh credential; clearing the expired session",
-        { sessionId, userId },
-      );
-      clearSessionFromStores(sessionId, userId);
-      clearSoundCloudSessionCookie(res);
-      clearSoundCloudAuthCookies(res);
-      req.cookies[SESSION_COOKIE] = "";
-      req.cookies.soundcloud_token = "";
-      req.cookies.soundcloud_refresh_token = "";
-      if (sessionId) getSessionRefreshFailures().delete(sessionId);
+      if (clearOnFailure) {
+        console.warn(
+          "refreshSoundCloudAuth - SoundCloud rejected the refresh credential; clearing the expired session",
+          { sessionId, userId },
+        );
+        clearSessionFromStores(sessionId, userId);
+        clearSoundCloudSessionCookie(res);
+        clearSoundCloudAuthCookies(res);
+        req.cookies[SESSION_COOKIE] = "";
+        req.cookies.soundcloud_token = "";
+        req.cookies.soundcloud_refresh_token = "";
+        if (sessionId) getSessionRefreshFailures().delete(sessionId);
+      } else {
+        if (sessionId) {
+          const failures = getSessionRefreshFailures();
+          const previous = failures.get(sessionId) || {
+            count: 0,
+            lastFailedAt: 0,
+          };
+          failures.set(sessionId, {
+            ...previous,
+            count: previous.count + 1,
+            lastFailedAt: Date.now(),
+            rejected: true,
+          });
+        }
+        console.warn(
+          "refreshSoundCloudAuth - SoundCloud rejected the refresh credential; preserving the session",
+          { sessionId, userId, reason: refreshed.reason || "oauth_rejected" },
+        );
+      }
       return null;
     }
 

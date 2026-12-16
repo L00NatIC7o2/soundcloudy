@@ -12,6 +12,7 @@ export default async function handler(
   req: NextApiRequest,
   res: NextApiResponse,
 ) {
+  res.setHeader("Cache-Control", "private, no-store");
   const getSessionUserId = async () => {
     const state = await getStoredSoundCloudSession(req, res);
     return state?.session?.userId || state?.tokens?.userId || null;
@@ -77,6 +78,12 @@ export default async function handler(
       const sessionId = sessionState?.session?.sessionId;
       const failureInfo = getSessionRefreshFailureInfo(sessionId);
       const now = Date.now();
+      if (failureInfo?.rejected) {
+        return res.status(401).json({
+          error: "SoundCloud authorization expired. Please sign in again.",
+          reauthRequired: true,
+        });
+      }
       if (
         sessionId &&
         failureInfo &&

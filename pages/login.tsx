@@ -11,7 +11,7 @@ export default function Login() {
     if (connecting) return;
 
     const electronApi = (window as any)?.electronAPI;
-    const isElectron = Boolean(electronApi?.openExternal);
+    const isElectron = Boolean(electronApi?.openSoundCloudLogin);
     const apiBase = getClientApiBase(window.location.origin);
 
     if (isElectron) {
@@ -32,7 +32,7 @@ export default function Login() {
         }
 
         const loginUrl = `${apiBase}/api/auth/start?connect_code=${encodeURIComponent(connectCode)}`;
-        await electronApi.openExternal(loginUrl);
+        await electronApi.openSoundCloudLogin(loginUrl);
 
         let completed = false;
         for (let attempt = 0; attempt < 90; attempt++) {
@@ -62,6 +62,7 @@ export default function Login() {
             throw new Error(body?.error || "Failed to import SoundCloud session");
           }
 
+          await electronApi.closeSoundCloudLogin?.();
           window.location.href = "/";
           completed = true;
           break;
