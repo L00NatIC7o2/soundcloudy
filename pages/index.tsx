@@ -1729,63 +1729,21 @@ export default function Home() {
   const fetchListeningHistoryItems = useCallback(
     async (limit: number) => {
       const api = (window as any).electronAPI;
-      const useElectronFastPath =
-        Boolean(api?.playHistoryViaWeb) && limit <= 100;
+      const useElectronFastPath = Boolean(api?.playHistoryViaWeb);
       if (useElectronFastPath) {
-        const result = await api.playHistoryViaWeb();
+        const result = await api.playHistoryViaWeb(limit);
         if (result?.error) {
-          const response = await fetch(
-            `/api/listening-history?limit=${limit}&scrape=1&cache=1`,
-          );
-          const data = await response.json();
-          if (!response.ok || data?.error) {
-            throw new Error(
-              data?.error || "Unable to fetch listening history.",
-            );
-          }
-          return {
-            items: mergeHistoryItems(
-              Array.isArray(data.items) ? data.items : [],
-            ),
-            cached: Boolean(data?.cached),
-            canLoadMore:
-              useElectronFastPath &&
-              Array.isArray(data.items) &&
-              data.items.length > 0,
-          };
+          throw new Error(result.message || result.error);
         }
 
         const items = mergeHistoryItems(
           Array.isArray(result?.items) ? result.items : [],
         );
-        const shouldScrapeFallback =
-          result?.source === "stream" || items.length === 0;
-        if (shouldScrapeFallback) {
-          const response = await fetch(
-            `/api/listening-history?limit=${limit}&scrape=1&force=1&cache=1`,
-          );
-          const data = await response.json();
-          if (!response.ok || data?.error) {
-            throw new Error(
-              data?.error || "Unable to fetch listening history.",
-            );
-          }
-          return {
-            items: mergeHistoryItems(
-              Array.isArray(data.items) ? data.items : [],
-            ),
-            cached: Boolean(data?.cached),
-            canLoadMore:
-              useElectronFastPath &&
-              Array.isArray(data.items) &&
-              data.items.length > 0,
-          };
-        }
 
         return {
           items,
           cached: false,
-          canLoadMore: useElectronFastPath && items.length > 0,
+          canLoadMore: Boolean(result?.canLoadMore),
         };
       }
 
@@ -1839,14 +1797,19 @@ export default function Home() {
       }
       setHistoryError(null);
       const result = await fetchListeningHistoryItems(limit);
-      setListeningHistory((prev) =>
-        mergeHistoryItems([...result.items, ...prev]),
-      );
+      setListeningHistory(mergeHistoryItems(result.items));
       setHistoryHasMore(result.canLoadMore || result.items.length >= limit);
     } catch (error) {
-      console.error("Failed to fetch listening history:", error);
-      setHistoryError("Unable to fetch listening history.");
-      setHistoryHasMore(false);
+      if (hasExistingHistory) {
+        console.warn(
+          "Could not refresh listening history; keeping loaded items:",
+          error,
+        );
+      } else {
+        console.error("Failed to fetch listening history:", error);
+        setHistoryError("Unable to fetch listening history.");
+        setHistoryHasMore(false);
+      }
     } finally {
       historyRefreshInFlightRef.current = false;
       setHistoryLoading(false);
@@ -1860,9 +1823,7 @@ export default function Home() {
       setHistoryLoadingMore(true);
       setHistoryError(null);
       const result = await fetchListeningHistoryItems(nextLimit);
-      setListeningHistory((prev) =>
-        mergeHistoryItems([...result.items, ...prev]),
-      );
+      setListeningHistory(mergeHistoryItems(result.items));
       setHistoryLimit(nextLimit);
       setHistoryHasMore(result.canLoadMore || result.items.length >= nextLimit);
     } catch (error) {

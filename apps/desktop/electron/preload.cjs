@@ -10,7 +10,10 @@ contextBridge.exposeInMainWorld("electronAPI", {
   getLocalNetworkUrl: () => ipcRenderer.invoke("get-local-network-url"),
   captureHistorySession: () => ipcRenderer.invoke("history-capture"),
   scrapeHistoryUrls: () => ipcRenderer.invoke("history-scrape"),
-  playHistoryViaWeb: () => ipcRenderer.invoke("history-play-history"),
+  playHistoryViaWeb: (limit) =>
+    ipcRenderer.invoke("history-play-history", limit),
+  reportPlayViaWeb: (trackId) =>
+    ipcRenderer.invoke("soundcloud-report-play", trackId),
   fetchDiscoverSelections: () => ipcRenderer.invoke("discover-selections"),
   historyWebLogin: () => ipcRenderer.invoke("history-web-login"),
   updates: {

@@ -12,7 +12,6 @@ import {
 
 const HISTORY_URL = "https://soundcloud.com/you/history";
 const PLAY_HISTORY_URL = "https://api-v2.soundcloud.com/me/play-history/tracks";
-const PLAY_HISTORY_URL_LEGACY = "https://api-v2.soundcloud.com/me/play-history";
 const PLAY_HISTORY_APP_VERSION =
   process.env.SOUNDCLOUD_APP_VERSION || "1770366292";
 const PLAY_HISTORY_LOCALE = process.env.SOUNDCLOUD_APP_LOCALE || "en";
@@ -187,13 +186,6 @@ const fetchPlayHistory = async (
 ) => {
   const clientId = webCredentials.clientId;
   const appVersion = webCredentials.appVersion;
-  const params = {
-    limit,
-    client_id: clientId,
-    app_version: appVersion,
-    app_locale: webCredentials.appLocale,
-    oauth_token: token,
-  };
   const headers = {
     Authorization: `OAuth ${token}`,
     Accept: "application/json, text/plain, */*",
@@ -205,66 +197,68 @@ const fetchPlayHistory = async (
     "User-Agent":
       "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
   };
-  const candidates = [
-    { url: PLAY_HISTORY_URL, version: 2 },
-    { url: PLAY_HISTORY_URL_LEGACY, version: 2 },
-    { url: "https://api-v2.soundcloud.com/me/track_history", version: 2 },
-    { url: "https://api-v2.soundcloud.com/me/activities", version: 2 },
-    { url: "https://api-v2.soundcloud.com/stream", version: 2 },
-    { url: "https://api.soundcloud.com/me/activities", version: 1 },
-  ];
+  const fetchHistoryPages = async (accessToken: string) => {
+    const firstPage = new URL(PLAY_HISTORY_URL);
+    firstPage.search = new URLSearchParams({
+      client_id: clientId,
+      limit: "25",
+      offset: "0",
+      linked_partitioning: "1",
+      app_version: appVersion,
+      app_locale: webCredentials.appLocale,
+    }).toString();
 
-  const fetchCandidates = async (accessToken: string) => {
-    let lastError: unknown;
-    let successfulEmptyResponse: { tracks: any[]; rawCount: number } | null =
-      null;
+    const tracks: any[] = [];
+    let rawCount = 0;
+    let nextUrl: string | null = firstPage.toString();
+    let pageCount = 0;
 
-    for (const candidate of candidates) {
-      try {
-        const response = await axios.get(candidate.url, {
-          params:
-            candidate.version === 2
-              ? { ...params, oauth_token: accessToken }
-              : { limit },
-          headers: {
-            ...headers,
-            Authorization: `OAuth ${accessToken}`,
-            ...(candidate.version === 2
-              ? { "X-Client-Id": clientId }
-              : {}),
-          },
-          timeout: 10000,
-        });
-        const items = Array.isArray(response.data)
-          ? response.data
-          : Array.isArray(response.data?.collection)
-            ? response.data.collection
-            : [];
-        const tracks = items
-          .map(normalizePlayHistoryItem)
-          .filter((track: any) => track && track.id)
-          .slice(0, limit);
-        if (tracks.length) return { tracks, rawCount: items.length };
-        successfulEmptyResponse = { tracks: [], rawCount: items.length };
-      } catch (error: any) {
-        lastError = error;
-        if (![401, 403, 404, 405].includes(error?.response?.status)) {
-          throw error;
-        }
+    while (nextUrl && tracks.length < limit && pageCount < 40) {
+      const currentUrl: string = nextUrl;
+      const pageUrl: URL = new URL(currentUrl, PLAY_HISTORY_URL);
+      if (
+        pageUrl.origin !== "https://api-v2.soundcloud.com" ||
+        pageUrl.pathname !== "/me/play-history/tracks"
+      ) {
+        throw new Error("SoundCloud returned an unexpected history page URL");
       }
+
+      const response = await axios.get<any>(pageUrl.toString(), {
+        headers: {
+          ...headers,
+          Authorization: `OAuth ${accessToken}`,
+        },
+        timeout: 10000,
+      });
+      const items = response.data?.collection;
+      if (!Array.isArray(items)) {
+        throw new Error("SoundCloud returned an unexpected play-history response");
+      }
+
+      pageCount += 1;
+      rawCount += items.length;
+      tracks.push(
+        ...items
+          .map(normalizePlayHistoryItem)
+          .filter((track: any) => track && track.id),
+      );
+      nextUrl =
+        typeof response.data?.next_href === "string" &&
+        response.data.next_href
+          ? response.data.next_href
+          : null;
     }
 
-    if (successfulEmptyResponse) return successfulEmptyResponse;
-    throw lastError || new Error("SoundCloud returned no play history.");
+    return { tracks: tracks.slice(0, limit), rawCount };
   };
 
   try {
-    return await fetchCandidates(token);
+    return await fetchHistoryPages(token);
   } catch (error: any) {
     if (![401, 403].includes(error?.response?.status)) throw error;
     const refreshedToken = await refreshAuth();
     if (!refreshedToken || refreshedToken === token) throw error;
-    return fetchCandidates(refreshedToken);
+    return await fetchHistoryPages(refreshedToken);
   }
 };
 
@@ -358,16 +352,18 @@ const resolveTrack = (node: any) => {
 
 const extractTracks = (input: unknown, limit: number) => {
   const results: any[] = [];
-  const seen = new Set<number>();
+  const seen = new Set<string>();
   const visited = new Set<unknown>();
 
   const pushTrack = (track: any, playedAt?: string | null) => {
     if (!track || track.kind !== "track" || !track.id) return;
-    if (seen.has(track.id)) return;
-    seen.add(track.id);
+    const playedAtValue = playedAt || track.played_at || null;
+    const marker = `${track.id}:${playedAtValue || ""}`;
+    if (seen.has(marker)) return;
+    seen.add(marker);
     results.push({
       ...track,
-      played_at: playedAt || track.played_at || null,
+      played_at: playedAtValue,
     });
   };
 
@@ -389,6 +385,7 @@ const extractTracks = (input: unknown, limit: number) => {
     if (track) {
       const playedAt = resolvePlayedAt(node) || resolvePlayedAt(track);
       pushTrack(track, playedAt);
+      return;
     }
 
     for (const value of Object.values(node)) {
@@ -401,82 +398,18 @@ const extractTracks = (input: unknown, limit: number) => {
   return results.slice(0, limit);
 };
 
-const extractDomTrackUrls = async (page: Page, limit: number) => {
-  const urls = await page.evaluate(() => {
-    const selectors = [
-      ".playHistory .historicalPlays_item a[href]",
-      ".historicalPlays_item a[href]",
-      "a.soundTitle__title",
-      "a.soundTitle__titleLink",
-      "a.sound__title",
-      "a.sound__titleLink",
-      "a.sc-link-primary",
-      "a.sc-link-dark",
-    ];
-    const links = new Set<string>();
-    for (const selector of selectors) {
-      document.querySelectorAll(selector).forEach((node) => {
-        const anchor = node as HTMLAnchorElement;
-        if (anchor?.href) {
-          links.add(anchor.href);
-        }
-      });
-    }
-    document.querySelectorAll("a[href]").forEach((node) => {
-      const anchor = node as HTMLAnchorElement;
-      if (!anchor?.href) return;
-      if (!/soundcloud\.com\//i.test(anchor.href)) return;
-      if (/\/you\//i.test(anchor.href)) return;
-      if (/\/settings\//i.test(anchor.href)) return;
-      links.add(anchor.href);
-    });
-    return Array.from(links);
-  });
-
-  return urls.slice(0, Math.max(limit * 4, 40));
-};
-
-const resolveTracksFromUrls = async (
-  urls: string[],
-  token: string,
-  limit: number,
-) => {
-  const resolved: any[] = [];
-  const seen = new Set<number>();
-  for (const url of urls) {
-    if (resolved.length >= limit) break;
-    try {
-      const response = await axios.get("https://api.soundcloud.com/resolve", {
-        params: { url },
-        headers: {
-          Authorization: `OAuth ${token}`,
-        },
-        timeout: 8000,
-      });
-      const data = response.data;
-      if (data?.kind === "track" && data.id && !seen.has(data.id)) {
-        seen.add(data.id);
-        resolved.push(data);
-      }
-    } catch (_error) {
-      // Ignore resolve failures for individual URLs.
-    }
-  }
-  return resolved;
-};
-
 const extractTracksFromResponses = (
   responses: Array<{ url: string; data: any }>,
   limit: number,
 ) => {
-  const ordered = [...responses].sort((a, b) => {
-    const score = (url: string) =>
-      /history|play[-_]?history|track_history|listening|activity/i.test(url)
-        ? 1
-        : 0;
-    return score(b.url) - score(a.url);
-  });
-  for (const entry of ordered) {
+  for (const entry of responses) {
+    const url = new URL(entry.url);
+    if (
+      url.origin !== "https://api-v2.soundcloud.com" ||
+      url.pathname !== "/me/play-history/tracks"
+    ) {
+      continue;
+    }
     const tracks = extractTracks(entry.data, limit);
     if (tracks.length > 0) return tracks;
   }
@@ -651,10 +584,10 @@ const getListeningHistoryInternal = async (
         const headers = response.headers();
         const contentType = headers["content-type"] || "";
         if (!/json/i.test(contentType)) return;
+        const responseUrl = new URL(url);
         if (
-          !/soundcloud\.com|api-v2\.soundcloud\.com|api\.soundcloud\.com/i.test(
-            url,
-          )
+          responseUrl.origin !== "https://api-v2.soundcloud.com" ||
+          responseUrl.pathname !== "/me/play-history/tracks"
         ) {
           return;
         }
@@ -828,16 +761,9 @@ const getListeningHistoryInternal = async (
     const hydration = await page.evaluate(
       () => (window as any).__sc_hydration || [],
     );
-    let tracks = extractTracks(hydration, limit);
+    const tracks = extractTracksFromResponses(jsonResponses, limit);
     const samples = collectSampleNodes(hydration, 6);
-
-    const domTrackUrls = await extractDomTrackUrls(page, limit);
-    if (tracks.length === 0 && domTrackUrls.length > 0) {
-      tracks = await resolveTracksFromUrls(domTrackUrls, token, limit);
-    }
-    if (tracks.length === 0 && jsonResponses.length > 0) {
-      tracks = extractTracksFromResponses(jsonResponses, limit);
-    }
+    const domTrackUrls: string[] = [];
 
     // Save extracted credentials if found
     if (capturedClientId && capturedAppVersion) {

@@ -142,6 +142,12 @@ const Player = memo(function Player({
   const primaryAudioRef = useRef<HTMLAudioElement | null>(null);
   const secondaryAudioRef = useRef<HTMLAudioElement | null>(null);
   const drmAudioRef = useRef<HTMLAudioElement | null>(null);
+  const audioTrackIdsRef = useRef(new WeakMap<HTMLAudioElement, string>());
+  const playReportProgressRef = useRef<{
+    trackId: string;
+    position: number;
+    updatedAt: number;
+  } | null>(null);
   const [isDrmActive, setIsDrmActive] = useState(false);
   const lastAudioSpectrumRef = useRef<number[]>([]);
   const [activeAudioSlot, setActiveAudioSlot] = useState<0 | 1>(0);
@@ -272,52 +278,6 @@ const Player = memo(function Player({
       document.removeEventListener("keydown", dismissOnEscape);
     };
   }, [isDeviceMenuOpen]);
-
-  useEffect(() => {
-    if (!currentTrack?.id) return;
-    const trackId = String(currentTrack.id);
-    if (lastScrobbledTrackIdRef.current === trackId) return;
-    lastScrobbledTrackIdRef.current = trackId;
-    if (
-      soundCloudPlayReportsDisabledIndefinitely ||
-      Date.now() < soundCloudPlayReportsDisabledUntil
-    ) return;
-
-    void fetch("/api/scrobble", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ trackId }),
-    })
-      .then(async (response) => {
-        // SoundCloud's v2 history endpoint intentionally returns 204.
-        if (response.status === 204) return;
-        const result = await response.json().catch(() => ({}));
-        if (response.status === 429) {
-          const reset = Number(result?.reset ?? result?.rateLimit?.reset);
-          if (Number.isFinite(reset) && reset > 0) {
-            soundCloudPlayReportsDisabledUntil =
-              Math.max(Date.now(), reset * 1000) + 3000;
-          } else {
-            const retryAfter = Number(response.headers.get("Retry-After"));
-            if (Number.isFinite(retryAfter) && retryAfter > 0) {
-              soundCloudPlayReportsDisabledUntil =
-                Date.now() + retryAfter * 1000 + 3000;
-            } else {
-              soundCloudPlayReportsDisabledIndefinitely = true;
-            }
-          }
-        }
-        if (response.status === 401 || response.status === 403) {
-          soundCloudPlayReportsDisabledIndefinitely = true;
-        }
-        if (!response.ok || !result.success) {
-          console.warn("SoundCloud play report was not accepted:", result);
-        }
-      })
-      .catch((error) => {
-        console.warn("Could not report playback to SoundCloud:", error);
-      });
-  }, [currentTrack?.id]);
 
   useEffect(() => {
     playbackOwnerRef.current = playbackOwnerDeviceId;
@@ -593,6 +553,71 @@ const Player = memo(function Player({
   }, [syncRoomId, deviceId]);
 
   const [isPlaying, setIsPlaying] = useState(false);
+  const reportPlay = (trackId: string) => {
+    if (
+      soundCloudPlayReportsDisabledIndefinitely ||
+      Date.now() < soundCloudPlayReportsDisabledUntil
+    ) return;
+
+    const reportPlayViaWeb = (window as any).electronAPI?.reportPlayViaWeb;
+    if (reportPlayViaWeb) {
+      void reportPlayViaWeb(trackId)
+        .then((result: any) => {
+          if (result?.success) return;
+          if (result?.status === 429) {
+            const reset = Number(result?.rateLimit?.reset);
+            if (Number.isFinite(reset) && reset > 0) {
+              soundCloudPlayReportsDisabledUntil =
+                Math.max(Date.now(), reset * 1000) + 3000;
+            } else {
+              const retryAfter = Number(result?.rateLimit?.retryAfter);
+              if (Number.isFinite(retryAfter) && retryAfter > 0) {
+                soundCloudPlayReportsDisabledUntil =
+                  Date.now() + retryAfter * 1000 + 3000;
+              } else {
+                soundCloudPlayReportsDisabledIndefinitely = true;
+              }
+            }
+          }
+          console.warn("SoundCloud play report was not accepted:", result);
+        })
+        .catch((error: unknown) => {
+          console.warn("Could not report playback to SoundCloud:", error);
+        });
+      return;
+    }
+
+    void fetch("/api/scrobble", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ trackId }),
+    })
+      .then(async (response) => {
+        if (response.status === 204) return;
+        const result = await response.json().catch(() => ({}));
+        if (response.status === 429) {
+          const reset = Number(result?.reset ?? result?.rateLimit?.reset);
+          if (Number.isFinite(reset) && reset > 0) {
+            soundCloudPlayReportsDisabledUntil =
+              Math.max(Date.now(), reset * 1000) + 3000;
+          } else {
+            const retryAfter = Number(response.headers.get("Retry-After"));
+            if (Number.isFinite(retryAfter) && retryAfter > 0) {
+              soundCloudPlayReportsDisabledUntil =
+                Date.now() + retryAfter * 1000 + 3000;
+            } else {
+              soundCloudPlayReportsDisabledIndefinitely = true;
+            }
+          }
+        }
+        if (!response.ok || !result.success) {
+          console.warn("SoundCloud play report was not accepted:", result);
+        }
+      })
+      .catch((error) => {
+        console.warn("Could not report playback to SoundCloud:", error);
+      });
+  };
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [volume, setVolume] = useState(1);
@@ -1677,6 +1702,7 @@ const Player = memo(function Player({
             ? primaryAudioRef.current
             : secondaryAudioRef.current;
         if (!targetAudio) return;
+        audioTrackIdsRef.current.set(targetAudio, trackId);
 
         if (isDrmTrack) {
           primaryAudioRef.current?.pause();
@@ -1812,6 +1838,7 @@ const Player = memo(function Player({
 
     const standbyAudio = activeAudioSlot === 0 ? secondaryAudioRef.current : primaryAudioRef.current;
     if (!standbyAudio) return;
+    audioTrackIdsRef.current.set(standbyAudio, nextTrackId);
     let cancelled = false;
     standbyHlsRef.current?.destroy();
     standbyHlsRef.current = null;
@@ -2521,11 +2548,40 @@ const Player = memo(function Player({
   const handleTimeUpdate = (event?: SyntheticEvent<HTMLAudioElement>) => {
     if (event && event.currentTarget !== audioRef.current) return;
     if (audioRef.current) {
-      setCurrentTime(audioRef.current.currentTime);
-      setDuration(audioRef.current.duration || 0);
+      const activeAudio = audioRef.current;
+      const position = activeAudio.currentTime;
+      const trackId = audioTrackIdsRef.current.get(activeAudio);
+      setCurrentTime(position);
+      setDuration(activeAudio.duration || 0);
       emitPlaybackState();
 
-      const remaining = audioRef.current.duration - audioRef.current.currentTime;
+      if (trackId && !activeAudio.paused) {
+        let progress = playReportProgressRef.current;
+        const now = Date.now();
+        if (progress?.trackId !== trackId) {
+          progress = {
+            trackId,
+            position,
+            updatedAt: now,
+          };
+          playReportProgressRef.current = progress;
+        } else {
+          const elapsed = position - progress.position;
+          const wallElapsed = (now - progress.updatedAt) / 1000;
+          const advancedNaturally =
+            elapsed > 0 && elapsed <= Math.max(5, wallElapsed + 1);
+          progress.position = position;
+          progress.updatedAt = now;
+
+          if (advancedNaturally && lastScrobbledTrackIdRef.current !== trackId) {
+            lastScrobbledTrackIdRef.current = trackId;
+            console.info("[SoundCloud] Reporting playback", { trackId });
+            reportPlay(trackId);
+          }
+        }
+      }
+
+      const remaining = activeAudio.duration - activeAudio.currentTime;
       if (remaining > 0 && remaining <= crossfadeDuration) beginCrossfade();
 
       if (
@@ -2555,7 +2611,9 @@ const Player = memo(function Player({
   };
 
   const handleMediaPlaying = (event: SyntheticEvent<HTMLAudioElement>) => {
-    if (event.currentTarget === audioRef.current) setIsPlaying(true);
+    if (event.currentTarget === audioRef.current) {
+      setIsPlaying(true);
+    }
   };
 
   const handleMediaPaused = (event: SyntheticEvent<HTMLAudioElement>) => {
@@ -4363,6 +4421,3 @@ const Player = memo(function Player({
 });
 
 export default Player;
-
-
-

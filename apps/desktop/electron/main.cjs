@@ -36,53 +36,76 @@ const REMOTE_API_URL =
   process.env.NEXT_PUBLIC_API_URL || "https://soundcloudy-app.onrender.com";
 const REMOTE_SOCKET_URL =
   process.env.NEXT_PUBLIC_SOCKET_URL || REMOTE_API_URL;
-const FALLBACK_CLIENT_ID = "BecG5WJDDxYMffAfWcjJleNqrGyJyZhI";
-const FALLBACK_APP_VERSION = "1770366292";
-let cachedCredentials = null;
+let soundCloudWebRequestQueue = Promise.resolve();
+let cachedSoundCloudWebApiCredentials = null;
+const SOUNDCLOUD_WEB_CREDENTIALS_FILENAME = "sc-credentials.json";
 
-const loadCachedCredentials = () => {
-  if (cachedCredentials) return cachedCredentials;
+const withSoundCloudWebRequestLock = (operation) => {
+  const currentOperation = soundCloudWebRequestQueue.then(
+    operation,
+    operation,
+  );
+  soundCloudWebRequestQueue = currentOperation.then(
+    () => undefined,
+    () => undefined,
+  );
+  return currentOperation;
+};
+
+const getSoundCloudWebApiCredentials = () => {
+  if (cachedSoundCloudWebApiCredentials) {
+    return cachedSoundCloudWebApiCredentials;
+  }
   try {
-    const cachePath = path.join(app.getPath("userData"), "sc-credentials.json");
-    if (!fs.existsSync(cachePath)) return null;
-    const raw = fs.readFileSync(cachePath, "utf8");
-    const parsed = JSON.parse(raw);
-    const oneDay = 86400000;
+    const credentialsPath = path.join(
+      app.getPath("userData"),
+      SOUNDCLOUD_WEB_CREDENTIALS_FILENAME,
+    );
+    const saved = JSON.parse(fs.readFileSync(credentialsPath, "utf8"));
     if (
-      parsed?.clientId &&
-      parsed?.appVersion &&
-      typeof parsed?.timestamp === "number" &&
-      Date.now() - parsed.timestamp < oneDay
+      typeof saved?.clientId === "string" &&
+      typeof saved?.appVersion === "string" &&
+      typeof saved?.timestamp === "number" &&
+      Date.now() - saved.timestamp < 7 * 86400000
     ) {
-      cachedCredentials = {
-        clientId: parsed.clientId,
-        appVersion: parsed.appVersion,
+      cachedSoundCloudWebApiCredentials = {
+        clientId: saved.clientId,
+        appVersion: saved.appVersion,
+        appLocale:
+          typeof saved.appLocale === "string" ? saved.appLocale : "en",
+        dataDomeClientId:
+          typeof saved.dataDomeClientId === "string"
+            ? saved.dataDomeClientId
+            : null,
+        userAgent:
+          typeof saved.userAgent === "string" ? saved.userAgent : null,
       };
-      return cachedCredentials;
+      return cachedSoundCloudWebApiCredentials;
     }
-    return null;
   } catch (_error) {
-    return null;
+    // The credentials are refreshed from the live Discover request.
+  }
+  return null;
+};
+
+const saveSoundCloudWebApiCredentials = (credentials) => {
+  cachedSoundCloudWebApiCredentials = credentials;
+  try {
+    const credentialsPath = path.join(
+      app.getPath("userData"),
+      SOUNDCLOUD_WEB_CREDENTIALS_FILENAME,
+    );
+    fs.writeFileSync(
+      credentialsPath,
+      JSON.stringify({ ...credentials, timestamp: Date.now() }),
+      "utf8",
+    );
+  } catch (error) {
+    console.warn("Could not persist SoundCloud web API configuration", {
+      message: error instanceof Error ? error.message : String(error),
+    });
   }
 };
-
-const getPlayHistoryClientId = () => {
-  const cached = loadCachedCredentials();
-  if (cached?.clientId) return cached.clientId;
-  return (
-    process.env.SOUNDCLOUD_V2_CLIENT_ID ||
-    process.env.SOUNDCLOUD_CLIENT_ID ||
-    FALLBACK_CLIENT_ID
-  );
-};
-
-const getPlayHistoryAppVersion = () => {
-  const cached = loadCachedCredentials();
-  if (cached?.appVersion) return cached.appVersion;
-  return process.env.SOUNDCLOUD_APP_VERSION || FALLBACK_APP_VERSION;
-};
-
-const PLAY_HISTORY_APP_LOCALE = process.env.SOUNDCLOUD_APP_LOCALE || "en";
 
 const getHistoryCookiePath = () =>
   path.join(app.getPath("userData"), HISTORY_COOKIE_FILENAME);
@@ -124,302 +147,294 @@ const getOAuthClientId = (token) => {
 const getCredentialFingerprint = (token) =>
   createHash("sha256").update(token).digest("hex").slice(0, 12);
 
-const fetchPlayHistoryViaWebSession = async () => {
-  const token = await getLocalAuthToken();
-  if (!token) {
-    return { error: "Not authenticated" };
+const fetchPlayHistoryFromWebsiteApi = async (
+  webToken,
+  credentials,
+  requestedLimit,
+) => {
+  const limit = Math.max(
+    1,
+    Math.min(1000, Math.floor(Number(requestedLimit) || 100)),
+  );
+  const firstPage = new URL(
+    "https://api-v2.soundcloud.com/me/play-history/tracks",
+  );
+  firstPage.search = new URLSearchParams({
+    client_id: credentials.clientId,
+    limit: "25",
+    offset: "0",
+    linked_partitioning: "1",
+    app_version: credentials.appVersion,
+    app_locale: credentials.appLocale || "en",
+  }).toString();
+
+  const headers = {
+    Authorization: `OAuth ${webToken}`,
+    "X-Client-Id": credentials.clientId,
+    Accept: "application/json, text/plain, */*",
+    "Accept-Language": "en-US,en;q=0.9",
+    "Device-Locale": credentials.appLocale || "en",
+    "Cache-Control": "no-cache, no-store",
+    Origin: "https://soundcloud.com",
+    Referer: "https://soundcloud.com/you/history",
+    ...(credentials.dataDomeClientId
+      ? { "X-Datadome-ClientId": credentials.dataDomeClientId }
+      : {}),
+    "User-Agent":
+      credentials.userAgent ||
+      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+  };
+  const items = [];
+  const visitedUrls = new Set();
+  let nextUrl = firstPage.toString();
+  let pageCount = 0;
+
+  while (nextUrl && items.length < limit && pageCount < 40) {
+    const pageUrl = new URL(nextUrl, firstPage);
+    if (
+      pageUrl.origin !== firstPage.origin ||
+      pageUrl.pathname !== firstPage.pathname ||
+      visitedUrls.has(pageUrl.toString())
+    ) {
+      throw new Error("SoundCloud returned an unexpected history page URL");
+    }
+    visitedUrls.add(pageUrl.toString());
+    pageCount += 1;
+
+    const response = await fetch(pageUrl, {
+      headers,
+      signal: AbortSignal.timeout(15000),
+    });
+    const data = await response.json().catch(() => null);
+    if (!response.ok) {
+      throw new Error(
+        data?.message || `SoundCloud history request failed (${response.status})`,
+      );
+    }
+    if (!Array.isArray(data?.collection)) {
+      throw new Error("SoundCloud returned an unexpected play-history response");
+    }
+    for (const entry of data.collection) {
+      const track = entry?.track;
+      if (!track?.id || !track?.title) continue;
+      items.push({ ...track, played_at: entry.played_at ?? null });
+      if (items.length >= limit) break;
+    }
+    nextUrl =
+      typeof data.next_href === "string" && data.next_href
+        ? data.next_href
+        : null;
   }
 
-  const historyWindow = new BrowserWindow({
-    width: 1100,
-    height: 800,
-    show: false,
-    autoHideMenuBar: true,
-    webPreferences: {
-      contextIsolation: true,
-      nodeIntegration: false,
-    },
+  console.info("[SoundCloud] Loaded listening history from website endpoint", {
+    count: items.length,
+    requestedLimit: limit,
+    pageCount,
+    canLoadMore: Boolean(nextUrl),
   });
+  return {
+    items,
+    source: "play-history",
+    canLoadMore: Boolean(nextUrl),
+    status: 200,
+  };
+};
+
+const fetchPlayHistoryViaWebSessionUnlocked = async (requestedLimit = 100) => {
+  const session = require("electron").session.fromPartition(
+    DISCOVER_SESSION_PARTITION,
+  );
+  const cookieSets = await Promise.all([
+    session.cookies.get({ url: "https://soundcloud.com/" }),
+    session.cookies.get({ url: "https://api-v2.soundcloud.com/" }),
+  ]);
+  const webTokenCookie = cookieSets
+    .flat()
+    .find(
+      (cookie) =>
+        cookie.name === "oauth_token" &&
+        cookie.value &&
+        (!cookie.expirationDate || cookie.expirationDate > Date.now() / 1000),
+    );
+
+  const savedCredentials = getSoundCloudWebApiCredentials();
+  if (!webTokenCookie?.value) {
+    return { error: "The SoundCloud web session is not signed in." };
+  }
+  if (!savedCredentials) {
+    return {
+      error:
+        "SoundCloud web API configuration is not available yet. Open Discover and retry.",
+    };
+  }
 
   try {
-    const session = historyWindow.webContents.session;
-    const existingWebToken = await session.cookies.get({
-      name: "oauth_token",
-      domain: ".soundcloud.com",
-    });
-    const authToken = existingWebToken?.[0]?.value || token;
-
-    const cookiePayload = {
-      name: "oauth_token",
-      value: authToken,
-      path: "/",
-      httpOnly: false,
-      secure: true,
-      sameSite: "no_restriction",
-      domain: ".soundcloud.com",
-    };
-
-    await session.cookies.set({
-      url: "https://soundcloud.com",
-      ...cookiePayload,
-    });
-
-    await session.cookies.set({
-      url: "https://api-v2.soundcloud.com",
-      ...cookiePayload,
-    });
-
-    await historyWindow.loadURL("https://soundcloud.com/you/history", {
-      userAgent:
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-    });
-
-    let result = null;
-    try {
-      result = await historyWindow.webContents.executeJavaScript(
-        `(() => {
-          const baseParams = {
-            limit: "100",
-            client_id: ${JSON.stringify(getPlayHistoryClientId())},
-            app_version: ${JSON.stringify(getPlayHistoryAppVersion())},
-            app_locale: ${JSON.stringify(PLAY_HISTORY_APP_LOCALE)},
-            oauth_token: ${JSON.stringify(authToken)}
-          };
-          const headers = {
-            "Accept": "application/json, text/plain, */*",
-            "Accept-Language": "en-US,en;q=0.9",
-            "Device-Locale": "en-US",
-            "X-Client-Id": ${JSON.stringify(getPlayHistoryClientId())},
-            "Authorization": "OAuth ${authToken}",
-            "Origin": "https://soundcloud.com",
-            "Referer": "https://soundcloud.com/you/history"
-          };
-          const v1Headers = {
-            "Accept": "application/json, text/plain, */*",
-            "Accept-Language": "en-US,en;q=0.9",
-            "Authorization": "OAuth ${authToken}",
-            "Origin": "https://soundcloud.com",
-            "Referer": "https://soundcloud.com/you/history"
-          };
-
-          const fetchJson = async (url, requestHeaders) => {
-            try {
-              const res = await fetch(url, {
-                credentials: "include",
-                headers: requestHeaders || headers,
-                cache: "no-store"
-              });
-              const text = await res.text().catch(() => null);
-              let data = null;
-              if (text) {
-                try {
-                  data = JSON.parse(text);
-                } catch (_error) {
-                  data = null;
-                }
-              }
-              return {
-                ok: res.ok,
-                status: res.status,
-                data,
-                text: text ? text.slice(0, 200) : null
-              };
-            } catch (err) {
-              return {
-                ok: false,
-                status: null,
-                data: null,
-                text: null,
-                error: err?.message || "Failed to fetch",
-                url
-              };
-            }
-          };
-
-          const playParams = new URLSearchParams(baseParams).toString();
-          const playUrl = "https://api-v2.soundcloud.com/me/play-history/tracks?" + playParams;
-          const probeUrl = async (label, url, requestHeaders) => {
-            const res = await fetchJson(url, requestHeaders);
-            return {
-              label,
-              status: res.status,
-              ok: res.ok,
-              error: res.error || null,
-            };
-          };
-
-          const probes = async () => {
-            return [
-              await probeUrl(
-                "v2:me",
-                "https://api-v2.soundcloud.com/me?" +
-                  new URLSearchParams(baseParams).toString(),
-              ),
-              await probeUrl(
-                "v2:health",
-                "https://api-v2.soundcloud.com/health",
-              ),
-              await probeUrl(
-                "v1:me",
-                "https://api.soundcloud.com/me",
-                v1Headers,
-              ),
-            ];
-          };
-
-          return fetchJson(playUrl).then(async (first) => {
-            if (!first.ok && first.status === 404) {
-              const legacyParams = new URLSearchParams(baseParams).toString();
-              const legacyUrl =
-                "https://api-v2.soundcloud.com/me/play-history?" + legacyParams;
-              const legacy = await fetchJson(legacyUrl);
-              if (!legacy.ok && legacy.status === 404) {
-                const trackParams = new URLSearchParams(baseParams).toString();
-                const trackUrl = "https://api-v2.soundcloud.com/me/track_history?" + trackParams;
-                const second = await fetchJson(trackUrl);
-                if (!second.ok && second.status === 404) {
-                  const activityParams = new URLSearchParams({
-                    ...baseParams,
-                    limit: "50",
-                  }).toString();
-                  const activityUrl =
-                    "https://api-v2.soundcloud.com/me/activities?" +
-                    activityParams;
-                  const third = await fetchJson(activityUrl);
-                  if (!third.ok && third.status === 404) {
-                    const streamParams = new URLSearchParams({
-                      ...baseParams,
-                      limit: "50",
-                    }).toString();
-                    const streamUrl =
-                      "https://api-v2.soundcloud.com/stream?" + streamParams;
-                    const fourth = await fetchJson(streamUrl);
-                    if (!fourth.ok && fourth.status === 404) {
-                      const v1Params = new URLSearchParams({
-                        limit: "50",
-                      }).toString();
-                      const v1Url =
-                        "https://api.soundcloud.com/me/activities?" + v1Params;
-                      const fifth = await fetchJson(v1Url, v1Headers);
-                      return {
-                        ...fifth,
-                        fallback: "activities-v1",
-                        debug: {
-                          play: first.status,
-                          legacy: legacy.status,
-                          track: second.status,
-                          activity: third.status,
-                          stream: fourth.status,
-                          activityV1: fifth.status,
-                        },
-                        probes: await probes(),
-                      };
-                    }
-                    return {
-                      ...fourth,
-                      fallback: "stream",
-                      debug: {
-                        play: first.status,
-                        legacy: legacy.status,
-                        track: second.status,
-                        activity: third.status,
-                        stream: fourth.status,
-                      },
-                      probes: await probes(),
-                    };
-                  }
-                  return {
-                    ...third,
-                    fallback: "activities",
-                    debug: {
-                      play: first.status,
-                      legacy: legacy.status,
-                      track: second.status,
-                      activity: third.status,
-                    },
-                    probes: await probes(),
-                  };
-                }
-                return {
-                  ...second,
-                  fallback: "track_history",
-                  debug: { play: first.status, legacy: legacy.status, track: second.status },
-                  probes: await probes(),
-                };
-              }
-              return {
-                ...legacy,
-                fallback: "play-history",
-                debug: { play: first.status, legacy: legacy.status },
-                probes: await probes(),
-              };
-            }
-            return {
-              ...first,
-              fallback: "play-history",
-              debug: { play: first.status },
-              probes: await probes(),
-            };
-          });
-        })();`,
-      );
-    } catch (error) {
-      return {
-        error: "Failed to fetch play history",
-        status: null,
-        message: error?.message || "Web session request failed",
-      };
-    }
-
-    if (!result?.ok) {
-      const message =
-        result?.data?.error ||
-        result?.data?.errors?.[0]?.message ||
-        result?.error ||
-        result?.text ||
-        "No response from web session";
-      return {
-        error: "Failed to fetch play history",
-        status: result?.status || null,
-        message,
-        debug: result?.debug || null,
-        probes: result?.probes || null,
-        source: result?.fallback || null,
-      };
-    }
-
-    const items = (result?.data?.collection || [])
-      .map((item) => {
-        if (item?.track) {
-          return {
-            ...item.track,
-            played_at: item.played_at || item.created_at || null,
-          };
-        }
-        if (item?.origin) {
-          return {
-            ...item.origin,
-            played_at: item.created_at || item.origin?.created_at || null,
-          };
-        }
-        if (item?.id && item?.title) {
-          return {
-            ...item,
-            played_at: item.played_at || item.created_at || null,
-          };
-        }
-        return null;
-      })
-      .filter(Boolean);
+    return await fetchPlayHistoryFromWebsiteApi(
+      webTokenCookie.value,
+      savedCredentials,
+      requestedLimit,
+    );
+  } catch (error) {
     return {
-      items,
-      source: result?.fallback || "play-history",
-      status: result?.status || null,
-      debug: result?.debug || null,
-      probes: result?.probes || null,
+      error: "Failed to fetch SoundCloud listening history",
+      message: error instanceof Error ? error.message : String(error),
     };
-  } finally {
-    historyWindow.destroy();
+  }
+};
+
+const fetchPlayHistoryViaWebSession = (requestedLimit = 100) =>
+  withSoundCloudWebRequestLock(() =>
+    fetchPlayHistoryViaWebSessionUnlocked(requestedLimit),
+  );
+
+const reportPlayViaWebSession = async (trackId) => {
+  if (!/^\d+$/.test(String(trackId || ""))) {
+    return { success: false, error: "A valid track ID is required" };
+  }
+
+  const session = require("electron").session.fromPartition(
+    DISCOVER_SESSION_PARTITION,
+  );
+  const cookieSets = await Promise.all([
+    session.cookies.get({ url: "https://soundcloud.com/" }),
+    session.cookies.get({ url: "https://api-v2.soundcloud.com/" }),
+  ]);
+  const webTokenCookie = cookieSets
+    .flat()
+    .find(
+      (cookie) =>
+        cookie.name === "oauth_token" &&
+        cookie.value &&
+        (!cookie.expirationDate || cookie.expirationDate > Date.now() / 1000),
+    );
+  const credentials = getSoundCloudWebApiCredentials();
+  if (!webTokenCookie?.value) {
+    return { success: false, error: "The SoundCloud web session is not signed in." };
+  }
+  if (!credentials) {
+    return {
+      success: false,
+      error:
+        "SoundCloud web API configuration is not available yet. Open Discover and retry.",
+    };
+  }
+
+  const url = new URL("https://api-v2.soundcloud.com/me/play-history");
+  url.search = new URLSearchParams({
+    client_id: credentials.clientId,
+    app_version: credentials.appVersion,
+    app_locale: credentials.appLocale || "en",
+  }).toString();
+
+  try {
+    const appToken = await getLocalAuthToken();
+    const identityChecks = await Promise.all([
+      appToken
+        ? fetch("https://api.soundcloud.com/me", {
+            headers: { Authorization: `OAuth ${appToken}` },
+            signal: AbortSignal.timeout(8000),
+          })
+            .then(async (response) => ({
+              status: response.status,
+              user: response.ok ? await response.json() : null,
+            }))
+            .catch(() => ({ status: null, user: null }))
+        : Promise.resolve({ status: null, user: null }),
+      fetch(
+        new URL(
+          `https://api-v2.soundcloud.com/me?client_id=${encodeURIComponent(credentials.clientId)}&app_version=${encodeURIComponent(credentials.appVersion)}`,
+        ),
+        {
+          headers: {
+            Authorization: `OAuth ${webTokenCookie.value}`,
+            "X-Client-Id": credentials.clientId,
+            ...(credentials.dataDomeClientId
+              ? { "X-Datadome-ClientId": credentials.dataDomeClientId }
+              : {}),
+          },
+          signal: AbortSignal.timeout(8000),
+        },
+      )
+        .then(async (response) => ({
+          status: response.status,
+          user: response.ok ? await response.json() : null,
+        }))
+        .catch(() => ({ status: null, user: null })),
+    ]);
+    const appUserId = identityChecks[0].user?.id ?? null;
+    const webUserId = identityChecks[1].user?.id ?? null;
+    console.info("[SoundCloud] Play report account check", {
+      appUserId,
+      webUserId,
+      appLookupStatus: identityChecks[0].status,
+      webLookupStatus: identityChecks[1].status,
+      accountsMatch:
+        appUserId !== null && webUserId !== null
+          ? String(appUserId) === String(webUserId)
+          : null,
+    });
+
+    const requestHeaders = {
+      Authorization: `OAuth ${webTokenCookie.value}`,
+      Accept: "application/json, text/javascript, */*; q=0.1",
+      "Content-Type": "application/json",
+      "X-Client-Id": credentials.clientId,
+      "Accept-Language": "en-US,en;q=0.9",
+      "Device-Locale": credentials.appLocale || "en",
+      Origin: "https://soundcloud.com",
+      Referer: "https://soundcloud.com/",
+      ...(credentials.dataDomeClientId
+        ? { "X-Datadome-ClientId": credentials.dataDomeClientId }
+        : {}),
+    };
+    const requestBody = JSON.stringify({
+      track_urn: `soundcloud:tracks:${trackId}`,
+    });
+    const response = await session.fetch(url.toString(), {
+      method: "POST",
+      credentials: "include",
+      cache: "no-store",
+      headers: requestHeaders,
+      body: requestBody,
+      signal: AbortSignal.timeout(15000),
+    });
+    const requestId =
+      response.headers.get("x-request-id") ||
+      response.headers.get("x-amz-cf-id") ||
+      null;
+    if (!response.ok) {
+      const errorBody = await response.text();
+      return {
+        success: false,
+        status: response.status,
+        error: errorBody || `SoundCloud rejected the play report (${response.status})`,
+        ...(response.status === 429
+          ? {
+              rateLimit: {
+                limit: null,
+                remaining: null,
+                reset: null,
+                retryAfter: null,
+              },
+            }
+          : {}),
+      };
+    }
+
+    console.info("[SoundCloud] Play report accepted", {
+      trackId,
+      status: response.status,
+      appUserId,
+      webUserId,
+      appVersion: credentials.appVersion,
+      requestId,
+    });
+    return { success: true, status: response.status };
+  } catch (error) {
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : String(error),
+    };
   }
 };
 
@@ -509,7 +524,9 @@ const getDiscoverWebToken = async () => {
   }
 };
 
-const fetchDiscoverSelectionsViaWebSession = async (webLoginRetry = false) => {
+const fetchDiscoverSelectionsViaWebSessionUnlocked = async (
+  webLoginRetry = false,
+) => {
   const appToken = await getLocalAuthToken();
   if (!appToken) return { error: "Not authenticated" };
   const authToken = await getDiscoverWebToken();
@@ -599,6 +616,11 @@ const fetchDiscoverSelectionsViaWebSession = async (webLoginRetry = false) => {
           capturedDiscoverRequest.url = details.url;
           capturedDiscoverRequest.clientId = clientId;
           capturedDiscoverRequest.appVersion = appVersion;
+          saveSoundCloudWebApiCredentials({
+            clientId,
+            appVersion,
+            appLocale: requestUrl.searchParams.get("app_locale") || "en",
+          });
           resolveDiscoverRequest();
         }
         callback({});
@@ -614,7 +636,17 @@ const fetchDiscoverSelectionsViaWebSession = async (webLoginRetry = false) => {
         const requestHeaders = details.requestHeaders || {};
         for (const [name, value] of Object.entries(requestHeaders)) {
           if (
-            ["authorization", "x-client-id", "accept", "accept-language", "origin", "referer", "device-locale"].includes(
+            [
+              "authorization",
+              "x-client-id",
+              "x-datadome-clientid",
+              "user-agent",
+              "accept",
+              "accept-language",
+              "origin",
+              "referer",
+              "device-locale",
+            ].includes(
               name.toLowerCase(),
             ) &&
             typeof value === "string"
@@ -622,6 +654,24 @@ const fetchDiscoverSelectionsViaWebSession = async (webLoginRetry = false) => {
             capturedDiscoverRequest.headers[name] = value;
           }
         }
+        const getHeaderValue = (headerName) =>
+          Object.entries(requestHeaders).find(
+            ([name]) => name.toLowerCase() === headerName,
+          )?.[1];
+        const dataDomeClientId = getHeaderValue("x-datadome-clientid");
+        const userAgent = getHeaderValue("user-agent");
+        saveSoundCloudWebApiCredentials({
+          clientId: capturedDiscoverRequest.clientId,
+          appVersion: capturedDiscoverRequest.appVersion,
+          appLocale:
+            new URL(capturedDiscoverRequest.url).searchParams.get(
+              "app_locale",
+            ) || "en",
+          ...(typeof dataDomeClientId === "string"
+            ? { dataDomeClientId }
+            : {}),
+          ...(typeof userAgent === "string" ? { userAgent } : {}),
+        });
         resolveDiscoverHeaders();
         callback({ requestHeaders });
       },
@@ -886,10 +936,15 @@ const fetchDiscoverSelectionsViaWebSession = async (webLoginRetry = false) => {
   }
 
   if (retryWithFreshWebLogin) {
-    return await fetchDiscoverSelectionsViaWebSession(true);
+    return await fetchDiscoverSelectionsViaWebSessionUnlocked(true);
   }
   return output;
 };
+
+const fetchDiscoverSelectionsViaWebSession = (webLoginRetry = false) =>
+  withSoundCloudWebRequestLock(() =>
+    fetchDiscoverSelectionsViaWebSessionUnlocked(webLoginRetry),
+  );
 
 const openHistoryLoginWindow = async () => {
   let loginWindow = null;
@@ -1713,11 +1768,22 @@ ipcMain.handle("history-scrape", async () => {
   }
 });
 
-ipcMain.handle("history-play-history", async () => {
+ipcMain.handle("history-play-history", async (_event, limit) => {
   try {
-    return await fetchPlayHistoryViaWebSession();
+    return await fetchPlayHistoryViaWebSession(limit);
   } catch (error) {
     return { error: String(error) };
+  }
+});
+
+ipcMain.handle("soundcloud-report-play", async (_event, trackId) => {
+  try {
+    return await reportPlayViaWebSession(trackId);
+  } catch (error) {
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : String(error),
+    };
   }
 });
 
