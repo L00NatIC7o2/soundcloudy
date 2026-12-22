@@ -1,9 +1,16 @@
-﻿import { useEffect, useMemo, useState, type CSSProperties } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+} from "react";
 import {
   fetchTrackDetails,
   getCachedTrackDetails,
   type TrackDetails,
 } from "../lib/trackDetails";
+import SyncedLyricsPanel from "./SyncedLyricsPanel";
 
 type ArtistLike = {
   id?: number;
@@ -14,21 +21,32 @@ type ArtistLike = {
 
 type Props = {
   track: any;
+  currentTime: number;
+  isCurrentTrack: boolean;
   panelState: "open" | "opening" | "minimizing" | "minimized" | "closing";
   onArtistClick?: (artist: any) => void;
   onPlayTrack: (track: any) => void;
   onClose: () => void;
   onMinimize: () => void;
+  isMaximized: boolean;
+  isRestoring: boolean;
+  onToggleMaximize: () => void;
 };
 
 export default function TrackDetailView({
   track,
+  currentTime,
+  isCurrentTrack,
   panelState,
   onArtistClick,
   onPlayTrack,
   onClose,
   onMinimize,
+  isMaximized,
+  isRestoring,
+  onToggleMaximize,
 }: Props) {
+  const panelShellRef = useRef<HTMLElement | null>(null);
   const getTrackArtwork = (item: any, fallbackArtist?: ArtistLike | null) =>
     item?.artwork_url?.replace?.("-large", "-t500x500") ||
     item?.user?.avatar_url?.replace?.("-large", "-t500x500") ||
@@ -134,13 +152,57 @@ export default function TrackDetailView({
     });
   };
 
+  const handleToggleMaximize = () => {
+    const panelShell = panelShellRef.current;
+    if (panelShell) {
+      panelShell.style.setProperty(
+        "--track-panel-expanded-top",
+        `${panelShell.getBoundingClientRect().top}px`,
+      );
+    }
+    onToggleMaximize();
+  };
+
   return (
     <section
-      className={`track-panel-shell track-panel-shell-${panelState}`}
+      ref={panelShellRef}
+      className={`track-panel-shell track-panel-shell-${panelState}${
+        isMaximized ? " track-panel-shell-maximized" : ""
+      }${isRestoring ? " track-panel-shell-restoring" : ""}${
+        isMaximized || isRestoring ? " track-panel-shell-expanded" : ""
+      }`}
       aria-label="Track panel"
     >
       <div className="track-panel-card" style={panelStyle}>
         <div className="track-panel-header-actions">
+          <button
+            type="button"
+            className="track-panel-window-btn"
+            onClick={handleToggleMaximize}
+            aria-label={
+              isMaximized ? "Restore track panel size" : "Maximize track panel"
+            }
+            title={isMaximized ? "Restore" : "Maximize"}
+          >
+            <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+              {isMaximized ? (
+                <path
+                  d="M3.5 1.5h5v5h-5zM1.5 3.5v5h5"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.2"
+                  strokeLinejoin="round"
+                />
+              ) : (
+                <path
+                  d="M1.5 1.5h7v7h-7z"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.2"
+                />
+              )}
+            </svg>
+          </button>
           <button
             type="button"
             className="track-panel-window-btn"
@@ -229,6 +291,13 @@ export default function TrackDetailView({
                   </div>
                 ) : null}
               </section>
+
+            <section className="track-panel-section track-panel-section-lyrics">
+              <SyncedLyricsPanel
+                track={track}
+                currentTime={isCurrentTrack ? currentTime : 0}
+              />
+            </section>
 
             <section className="track-panel-section track-panel-section-comments">
               <h3 className="search-section-title">Comments</h3>
@@ -329,8 +398,3 @@ export default function TrackDetailView({
     </section>
   );
 }
-
-
-
-
-

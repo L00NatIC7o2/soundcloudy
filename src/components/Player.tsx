@@ -4,6 +4,7 @@ import { io, Socket } from "socket.io-client";
 import Hls from "hls.js";
 import PlaylistMenu from "./PlaylistMenu";
 import MobilePlaylistSheet from "./MobilePlaylistSheet";
+import SyncedLyricsPanel from "./SyncedLyricsPanel";
 import {
   fetchTrackDetails,
   getCachedTrackDetails,
@@ -47,6 +48,10 @@ interface PlayerProps {
   onCrossfadeNext?: (trackId: string) => void;
   onCrossfadeVisualChange?: (artwork: string | null, durationSeconds?: number) => void;
   onAudioSpectrum?: (spectrum: number[]) => void;
+  onPlaybackTimeChange?: (seconds: number) => void;
+  onMobileTrackPageChange?: (artwork: string) => void;
+  animatePlayer?: boolean;
+  staticBackgroundColor?: string;
   equalizer?: {
     enabled: boolean;
     low: number;
@@ -131,6 +136,10 @@ const Player = memo(function Player({
   onCrossfadeNext,
   onCrossfadeVisualChange,
   onAudioSpectrum,
+  onPlaybackTimeChange,
+  onMobileTrackPageChange,
+  animatePlayer = false,
+  staticBackgroundColor = "#000000",
   equalizer = { enabled: false, low: 0, lowMid: 0, mid: 0, highMid: 0, high: 0 },
 }: PlayerProps) {
   const getTrackArtwork = (track: any) =>
@@ -381,6 +390,7 @@ const Player = memo(function Player({
 
       if (typeof remoteState.position === "number") {
         setCurrentTime(remoteState.position);
+        onPlaybackTimeChange?.(remoteState.position);
         if (audioRef.current && remoteOwner === deviceId) {
           audioRef.current.currentTime = remoteState.position;
         }
@@ -622,6 +632,7 @@ const Player = memo(function Player({
   const [duration, setDuration] = useState(0);
   const [volume, setVolume] = useState(1);
   const [isMuted, setIsMuted] = useState(false);
+  const [isFullscreenPlayerOpen, setIsFullscreenPlayerOpen] = useState(false);
   const [isLiked, setIsLiked] = useState(false);
   const [loading, setLoading] = useState(false);
   const [audioProcessingUnlocked, setAudioProcessingUnlocked] = useState(false);
@@ -896,6 +907,11 @@ const Player = memo(function Player({
   const [isMobilePlayerOpen, setIsMobilePlayerOpen] = useState(false);
   const [isMobilePlaylistSheetOpen, setIsMobilePlaylistSheetOpen] =
     useState(false);
+  const [repeatMode, setRepeatMode] = useState<0 | 1 | 2>(0);
+  const repeatProgressRef = useRef<{ trackId: string; count: number }>({
+    trackId: "",
+    count: 0,
+  });
   const [mobileSheetPage, setMobileSheetPage] = useState<"player" | "details">(
     "player",
   );
@@ -1336,6 +1352,7 @@ const Player = memo(function Player({
   const playerArtwork = getTrackArtwork(currentTrack);
   const playerStyle = {
     "--player-artwork": `url("${playerArtwork}")`,
+    "--player-page-tint": staticBackgroundColor,
   } as CSSProperties;
   const mobileTrackArtist =
     mobileTrackDetails?.artist || currentTrack?.user || currentTrack?.artist || null;
@@ -1362,6 +1379,19 @@ const Player = memo(function Player({
       value: mobileTrackDetails?.reposts_count ?? currentTrack?.reposts_count ?? 0,
     },
   ];
+
+  useEffect(() => {
+    onMobileTrackPageChange?.(
+      isMobilePlayerOpen && mobileSheetPage === "details"
+        ? playerArtwork
+        : "",
+    );
+  }, [
+    isMobilePlayerOpen,
+    mobileSheetPage,
+    playerArtwork,
+    onMobileTrackPageChange,
+  ]);
   const mobileTrackBio = mobileTrackDetails?.bio || currentTrack?.description || "";
   const mobileComments = mobileTrackDetails?.comments || [];
   const mobileVisibleComments = mobileComments.slice(0, mobileVisibleCommentsCount);
@@ -2552,6 +2582,7 @@ const Player = memo(function Player({
       const position = activeAudio.currentTime;
       const trackId = audioTrackIdsRef.current.get(activeAudio);
       setCurrentTime(position);
+      onPlaybackTimeChange?.(position);
       setDuration(activeAudio.duration || 0);
       emitPlaybackState();
 
@@ -2641,6 +2672,7 @@ const Player = memo(function Player({
     if (audioRef.current) {
       audioRef.current.currentTime = newTime;
       setCurrentTime(newTime);
+      onPlaybackTimeChange?.(newTime);
     }
   };
 
@@ -2776,8 +2808,43 @@ const Player = memo(function Player({
   const handleTrackEnd = (event?: SyntheticEvent<HTMLAudioElement>) => {
     if (event && event.currentTarget !== audioRef.current) return;
     if (crossfadeStartedRef.current) return;
+
+    const endedAudio = event?.currentTarget ?? audioRef.current;
+    const trackId = endedAudio
+      ? audioTrackIdsRef.current.get(endedAudio) ?? String(currentTrack?.id ?? "")
+      : String(currentTrack?.id ?? "");
+    if (repeatMode > 0 && endedAudio && trackId) {
+      if (repeatProgressRef.current.trackId !== trackId) {
+        repeatProgressRef.current = { trackId, count: 0 };
+      }
+      if (repeatProgressRef.current.count < repeatMode) {
+        repeatProgressRef.current.count += 1;
+        endedAudio.currentTime = 0;
+        void endedAudio.play().then(
+          () => setIsPlaying(true),
+          (error) => {
+            console.warn("Could not repeat the current track:", error);
+            repeatProgressRef.current = { trackId, count: 0 };
+            setIsPlaying(false);
+            onTrackEnd?.();
+          },
+        );
+        return;
+      }
+    }
+
+    repeatProgressRef.current = { trackId, count: 0 };
     setIsPlaying(false);
-    if (onTrackEnd) onTrackEnd();
+    onTrackEnd?.();
+  };
+
+  const toggleRepeatMode = () => {
+    const nextMode = repeatMode === 0 ? 1 : repeatMode === 1 ? 2 : 0;
+    repeatProgressRef.current = {
+      trackId: String(currentTrack?.id ?? ""),
+      count: 0,
+    };
+    setRepeatMode(nextMode);
   };
 
   const cancelCrossfade = () => {
@@ -2853,6 +2920,20 @@ const Player = memo(function Player({
     setIsMobilePlaylistSheetOpen(false);
     setMobileSheetPage("player");
   };
+
+  useEffect(() => {
+    if (!isFullscreenPlayerOpen) return;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setIsFullscreenPlayerOpen(false);
+    };
+    document.addEventListener("keydown", closeOnEscape);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      document.removeEventListener("keydown", closeOnEscape);
+    };
+  }, [isFullscreenPlayerOpen]);
 
   const handleMobileSheetTouchStart = (
     event: React.TouchEvent<HTMLDivElement>,
@@ -2940,6 +3021,8 @@ const Player = memo(function Player({
       />
       <div
         className={`player-container player-desktop-shell ${
+          animatePlayer ? "player-container-animated" : ""
+        } ${
           isPlaylistMenuOpen ? "has-playlist-menu" : ""
         }`}
         style={playerStyle}
@@ -3107,26 +3190,6 @@ const Player = memo(function Player({
                 </button>
               </div>
             </div>
-            <button
-              className={`player-shuffle ${isShuffle ? "active" : ""}`}
-              onClick={() => onShuffleChange?.(!isShuffle)}
-              title={isShuffle ? "Shuffle Off" : "Shuffle On"}
-            >
-              <svg
-                width="20"
-                height="20"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-              >
-                <polyline points="16 3 21 3 21 8"></polyline>
-                <line x1="4" y1="20" x2="21" y2="3"></line>
-                <polyline points="21 16 21 21 16 21"></polyline>
-                <line x1="15" y1="15" x2="21" y2="21"></line>
-                <line x1="4" y1="4" x2="9" y2="9"></line>
-              </svg>
-            </button>
             <PlaylistMenu
               trackId={currentTrack.id}
               isOpen={isPlaylistMenuOpen}
@@ -3191,6 +3254,28 @@ const Player = memo(function Player({
 
           <div className="player-center">
             <div className="player-controls">
+              <button
+                type="button"
+                className={`player-btn player-shuffle ${isShuffle ? "active" : ""}`}
+                onClick={() => onShuffleChange?.(!isShuffle)}
+                title={isShuffle ? "Shuffle Off" : "Shuffle On"}
+                aria-label={isShuffle ? "Shuffle Off" : "Shuffle On"}
+              >
+                <svg
+                  width="20"
+                  height="20"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                >
+                  <polyline points="16 3 21 3 21 8"></polyline>
+                  <line x1="4" y1="20" x2="21" y2="3"></line>
+                  <polyline points="21 16 21 21 16 21"></polyline>
+                  <line x1="15" y1="15" x2="21" y2="21"></line>
+                  <line x1="4" y1="4" x2="9" y2="9"></line>
+                </svg>
+              </button>
               <button
                 className="player-btn"
                 onClick={handlePrevious}
@@ -3270,6 +3355,41 @@ const Player = memo(function Player({
                   />
                 </svg>
               </button>
+              <button
+                type="button"
+                className={`player-btn player-repeat-btn ${repeatMode ? "active" : ""}`}
+                onClick={toggleRepeatMode}
+                aria-pressed={repeatMode > 0}
+                title={
+                  repeatMode
+                    ? `Repeat current track ${repeatMode} ${repeatMode === 1 ? "time" : "times"}`
+                    : "Repeat Off"
+                }
+                aria-label={
+                  repeatMode
+                    ? `Repeat current track ${repeatMode} ${repeatMode === 1 ? "time" : "times"}`
+                    : "Repeat Off"
+                }
+              >
+                <svg
+                  width="20"
+                  height="20"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <path d="m17 2 4 4-4 4" />
+                  <path d="M3 11V9a3 3 0 0 1 3-3h15" />
+                  <path d="m7 22-4-4 4-4" />
+                  <path d="M21 13v2a3 3 0 0 1-3 3H3" />
+                </svg>
+                {repeatMode ? (
+                  <span className="player-repeat-count">{repeatMode}</span>
+                ) : null}
+              </button>
             </div>
             <div className="player-progress">
               <span className="player-time">{formatTime(currentTime)}</span>
@@ -3286,6 +3406,30 @@ const Player = memo(function Player({
           </div>
 
           <div className="player-right">
+            <button
+              type="button"
+              className="player-fullscreen-btn"
+              aria-label="Open fullscreen player"
+              title="Fullscreen player"
+              onClick={() => setIsFullscreenPlayerOpen(true)}
+            >
+              <svg
+                width="19"
+                height="19"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M8 3H5a2 2 0 0 0-2 2v3" />
+                <path d="M16 3h3a2 2 0 0 1 2 2v3" />
+                <path d="M21 16v3a2 2 0 0 1-2 2h-3" />
+                <path d="M3 16v3a2 2 0 0 0 2 2h3" />
+              </svg>
+            </button>
             <div
               className={`player-volume-wrap ${isVolumePopoverOpen ? "open" : ""}`}
               ref={volumePopoverRef}
@@ -3353,6 +3497,98 @@ const Player = memo(function Player({
         </div>
       </div>
       </div>
+      {isFullscreenPlayerOpen && typeof document !== "undefined"
+        ? createPortal(
+            <div
+              className={`fullscreen-player ${animatePlayer ? "animated" : ""}`}
+              style={playerStyle}
+              role="dialog"
+              aria-modal="true"
+              aria-label="Fullscreen player"
+            >
+              <button
+                type="button"
+                className="fullscreen-player-close"
+                aria-label="Close fullscreen player"
+                onClick={() => setIsFullscreenPlayerOpen(false)}
+              >
+                <svg
+                  width="22"
+                  height="22"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  aria-hidden="true"
+                >
+                  <path d="m6 6 12 12M18 6 6 18" />
+                </svg>
+              </button>
+              <div className="fullscreen-player-content">
+                <img
+                  className="fullscreen-player-artwork"
+                  src={playerArtwork}
+                  alt=""
+                />
+                <div className="fullscreen-player-track">
+                  <h1>{currentTrack.title}</h1>
+                  <p>{nowPlayingArtist?.username || "Unknown artist"}</p>
+                </div>
+                <div className="fullscreen-player-progress">
+                  <span>{formatTime(currentTime)}</span>
+                  <input
+                    type="range"
+                    min="0"
+                    max={duration || 0}
+                    value={currentTime}
+                    onChange={handleSeek}
+                    aria-label="Seek through track"
+                  />
+                  <span>{formatTime(duration)}</span>
+                </div>
+                <div className="fullscreen-player-controls">
+                  <button type="button" onClick={handlePrevious} aria-label="Previous track">
+                    <svg width="25" height="25" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                      <polygon points="19 3 19 21 5 12 19 3" />
+                      <rect x="3" y="4" width="2" height="16" />
+                    </svg>
+                  </button>
+                  <button
+                    type="button"
+                    className="fullscreen-player-play"
+                    onClick={togglePlayPause}
+                    aria-label={isPlaying ? "Pause" : "Play"}
+                  >
+                    {isPlaying ? (
+                      <svg width="28" height="28" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                        <rect x="5" y="4" width="5" height="16" rx="1" />
+                        <rect x="14" y="4" width="5" height="16" rx="1" />
+                      </svg>
+                    ) : (
+                      <svg width="28" height="28" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                        <polygon points="6 3 20 12 6 21 6 3" />
+                      </svg>
+                    )}
+                  </button>
+                  <button type="button" onClick={handleNext} aria-label="Next track">
+                    <svg width="25" height="25" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                      <polygon points="5 3 5 21 19 12 5 3" />
+                      <rect x="19" y="4" width="2" height="16" />
+                    </svg>
+                  </button>
+                </div>
+                <SyncedLyricsPanel
+                  track={currentTrack}
+                  currentTime={currentTime}
+                  collapsible={false}
+                  className="fullscreen-player-lyrics"
+                />
+              </div>
+            </div>,
+            document.body,
+          )
+        : null}
       {isDeviceMenuOpen && typeof document !== "undefined"
         ? createPortal(
             <div
@@ -3826,6 +4062,11 @@ const Player = memo(function Player({
                 </div>
               </div>
             </section>
+            <SyncedLyricsPanel
+              track={currentTrack}
+              currentTime={currentTime}
+              className="player-sidebar-lyrics"
+            />
             <section className="player-now-playing-artist-card">
               <div className="player-queue-section-label">Artist Preview</div>
               <div
@@ -3937,7 +4178,8 @@ const Player = memo(function Player({
       <div
         role="button"
         tabIndex={0}
-        className="mobile-player-collapsed"
+        className={`mobile-player-collapsed ${animatePlayer ? "mobile-player-collapsed-animated" : ""}`}
+        style={playerStyle}
         onClick={openMobilePlayer}
         onKeyDown={(event) => {
           if (event.key === "Enter" || event.key === " ") {
@@ -4027,22 +4269,47 @@ const Player = memo(function Player({
             ) : (
               <div />
             )}
-            <button
-              type="button"
-              className="mobile-player-minimize"
-              onClick={closeMobilePlayer}
-              aria-label="Minimize player"
-            >
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
-                <path
-                  d="M6 15l6-6 6 6"
+            <div className="mobile-player-sheet-top-actions">
+              <button
+                type="button"
+                className="mobile-player-minimize mobile-player-fullscreen"
+                onClick={() => setIsFullscreenPlayerOpen(true)}
+                aria-label="Open fullscreen player"
+              >
+                <svg
+                  width="18"
+                  height="18"
+                  viewBox="0 0 24 24"
+                  fill="none"
                   stroke="currentColor"
-                  strokeWidth="2"
+                  strokeWidth="1.8"
                   strokeLinecap="round"
                   strokeLinejoin="round"
-                />
-              </svg>
-            </button>
+                  aria-hidden="true"
+                >
+                  <path d="M8 3H5a2 2 0 0 0-2 2v3" />
+                  <path d="M16 3h3a2 2 0 0 1 2 2v3" />
+                  <path d="M21 16v3a2 2 0 0 1-2 2h-3" />
+                  <path d="M3 16v3a2 2 0 0 0 2 2h3" />
+                </svg>
+              </button>
+              <button
+                type="button"
+                className="mobile-player-minimize"
+                onClick={closeMobilePlayer}
+                aria-label="Minimize player"
+              >
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
+                  <path
+                    d="M6 15l6-6 6 6"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+              </button>
+            </div>
           </div>
           <div className="mobile-player-sheet-body">
             <div
@@ -4067,27 +4334,6 @@ const Player = memo(function Player({
                         alt={isLiked ? "Unlike" : "Like"}
                         className="player-like-icon"
                       />
-                    </button>
-                    <button
-                      type="button"
-                      className={`mobile-player-icon-btn mobile-shuffle-btn ${isShuffle ? "active" : ""}`}
-                      onClick={() => onShuffleChange?.(!isShuffle)}
-                      aria-label={isShuffle ? "Shuffle Off" : "Shuffle On"}
-                    >
-                      <svg
-                        width="18"
-                        height="18"
-                        viewBox="0 0 24 24"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="2"
-                      >
-                        <polyline points="16 3 21 3 21 8"></polyline>
-                        <line x1="4" y1="20" x2="21" y2="3"></line>
-                        <polyline points="21 16 21 21 16 21"></polyline>
-                        <line x1="15" y1="15" x2="21" y2="21"></line>
-                        <line x1="4" y1="4" x2="9" y2="9"></line>
-                      </svg>
                     </button>
                   </div>
                   <div className="mobile-player-sheet-actions-right">
@@ -4149,6 +4395,28 @@ const Player = memo(function Player({
                   <span className="player-time">{formatTime(duration)}</span>
                 </div>
                 <div className="mobile-player-sheet-controls">
+                  <button
+                    type="button"
+                    className={`player-btn player-shuffle mobile-shuffle-btn ${isShuffle ? "active" : ""}`}
+                    onClick={() => onShuffleChange?.(!isShuffle)}
+                    aria-label={isShuffle ? "Shuffle Off" : "Shuffle On"}
+                    title={isShuffle ? "Shuffle Off" : "Shuffle On"}
+                  >
+                    <svg
+                      width="20"
+                      height="20"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                    >
+                      <polyline points="16 3 21 3 21 8"></polyline>
+                      <line x1="4" y1="20" x2="21" y2="3"></line>
+                      <polyline points="21 16 21 21 16 21"></polyline>
+                      <line x1="15" y1="15" x2="21" y2="21"></line>
+                      <line x1="4" y1="4" x2="9" y2="9"></line>
+                    </svg>
+                  </button>
                   <button
                     type="button"
                     className="player-btn"
@@ -4220,6 +4488,41 @@ const Player = memo(function Player({
                       />
                     </svg>
                   </button>
+                  <button
+                    type="button"
+                    className={`player-btn player-repeat-btn ${repeatMode ? "active" : ""}`}
+                    onClick={toggleRepeatMode}
+                    aria-pressed={repeatMode > 0}
+                    title={
+                      repeatMode
+                        ? `Repeat current track ${repeatMode} ${repeatMode === 1 ? "time" : "times"}`
+                        : "Repeat Off"
+                    }
+                    aria-label={
+                      repeatMode
+                        ? `Repeat current track ${repeatMode} ${repeatMode === 1 ? "time" : "times"}`
+                        : "Repeat Off"
+                    }
+                  >
+                    <svg
+                      width="20"
+                      height="20"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    >
+                      <path d="m17 2 4 4-4 4" />
+                      <path d="M3 11V9a3 3 0 0 1 3-3h15" />
+                      <path d="m7 22-4-4 4-4" />
+                      <path d="M21 13v2a3 3 0 0 1-3 3H3" />
+                    </svg>
+                    {repeatMode ? (
+                      <span className="player-repeat-count">{repeatMode}</span>
+                    ) : null}
+                  </button>
                 </div>
                 <div className="mobile-player-sheet-swipe-hint">
                   Swipe up for track page
@@ -4258,6 +4561,13 @@ const Player = memo(function Player({
                     </div>
                   ) : null}
                 </section>
+
+              <section className="mobile-player-track-page-section">
+                <SyncedLyricsPanel
+                  track={currentTrack}
+                  currentTime={currentTime}
+                />
+              </section>
 
               {mobileTrackArtist?.username ? (
                 <section className="mobile-player-track-page-section">

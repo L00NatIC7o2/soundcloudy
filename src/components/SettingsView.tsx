@@ -213,6 +213,8 @@ export default function SettingsView({
   spectrum,
   animateAlbumBackground,
   onAnimateAlbumBackgroundChange,
+  animatePlayer,
+  onAnimatePlayerChange,
   staticBackgroundColor,
   onStaticBackgroundColorChange,
   checkUpdatesOnStartup,
@@ -239,6 +241,8 @@ export default function SettingsView({
   spectrum: number[];
   animateAlbumBackground: boolean;
   onAnimateAlbumBackgroundChange: (enabled: boolean) => void;
+  animatePlayer: boolean;
+  onAnimatePlayerChange: (enabled: boolean) => void;
   staticBackgroundColor: string;
   onStaticBackgroundColorChange: (color: string) => void;
   checkUpdatesOnStartup: boolean;
@@ -396,7 +400,15 @@ export default function SettingsView({
           </select>
         </label>
         <label className="settings-toggle-row">
-          <span><strong>Animated album-art background</strong><small>Use the current track artwork as a moving background.</small></span>
+          <span><strong>Animated player</strong><small>Animate the current track artwork inside the player.</small></span>
+          <SettingsCheckbox
+            checked={animatePlayer}
+            onChange={onAnimatePlayerChange}
+            label="Animated player"
+          />
+        </label>
+        <label className="settings-toggle-row">
+          <span><strong>Animated album-art background</strong><small>Animate the app background using the currently playing track's artwork. When off, open playlists, tracks, and artists tint the background from their artwork.</small></span>
           <SettingsCheckbox
             checked={animateAlbumBackground}
             onChange={onAnimateAlbumBackgroundChange}
@@ -404,7 +416,7 @@ export default function SettingsView({
           />
         </label>
         <label className="settings-select-row" htmlFor="settings-static-background-color">
-          <span><strong>Static background color</strong><small>Used when the animated background is off.</small></span>
+          <span><strong>Default background color</strong><small>Used on pages without an open playlist, track, or artist.</small></span>
           <input
             id="settings-static-background-color"
             className="settings-color-input"

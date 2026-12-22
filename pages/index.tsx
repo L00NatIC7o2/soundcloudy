@@ -18,6 +18,7 @@ import MobilePlaylistSheet from "../src/components/MobilePlaylistSheet";
 import MobileSidebar from "../src/components/MobileSidebar";
 import TrackDetailView from "../src/components/TrackDetailView";
 import Toast from "../src/components/Toast";
+import { getArtworkDominantColor } from "../src/lib/dominantColor";
 import dynamic from "next/dynamic";
 import GirlfriendLogin from "./girlfriend";
 
@@ -50,17 +51,12 @@ type AppNotification = {
 export default function Home() {
   const router = useRouter();
   const renderHeartIcon = (filled: boolean) => (
-    <svg
-      width="14"
-      height="14"
-      viewBox="0 0 24 24"
-      fill={filled ? "currentColor" : "none"}
-      stroke="currentColor"
-      strokeWidth="2"
+    <img
+      src="https://img.icons8.com/parakeet-line/48/like.png"
+      alt=""
       aria-hidden="true"
-    >
-      <path d="M12 21s-6.7-4.35-9.2-8.02C.87 10.15 1.16 6.5 4.3 4.6c2.19-1.32 4.94-.66 6.7 1.1 1.76-1.76 4.51-2.42 6.7-1.1 3.15 1.9 3.43 5.55 1.5 8.38C18.7 16.65 12 21 12 21z" />
-    </svg>
+      className={`player-like-icon${filled ? " liked" : ""}`}
+    />
   );
   const [query, setQuery] = useState("");
   const [tracks, setTracks] = useState<any[]>([]);
@@ -121,6 +117,8 @@ export default function Home() {
   const [mobileSidebarPage, setMobileSidebarPage] = useState(0);
   const [selectedTrack, setSelectedTrack] = useState<any>(null);
   const [trackPanelMinimized, setTrackPanelMinimized] = useState(false);
+  const [trackPanelMaximized, setTrackPanelMaximized] = useState(false);
+  const [trackPanelRestoring, setTrackPanelRestoring] = useState(false);
   const [trackPanelState, setTrackPanelState] = useState<
     "open" | "opening" | "minimizing" | "minimized" | "closing"
   >("open");
@@ -130,8 +128,9 @@ export default function Home() {
   const [crossfadeEnabled, setCrossfadeEnabled] = useState(false);
   const [crossfadeDuration, setCrossfadeDuration] = useState(5);
   const [animateAlbumBackground, setAnimateAlbumBackground] = useState(true);
+  const [animatePlayer, setAnimatePlayer] = useState(true);
   const [staticBackgroundColor, setStaticBackgroundColor] =
-    useState("#101014");
+    useState("#000000");
   const [animateAlbumArtWhenInactive, setAnimateAlbumArtWhenInactive] =
     useState(false);
   const [checkUpdatesOnStartup, setCheckUpdatesOnStartup] = useState(true);
@@ -170,6 +169,9 @@ export default function Home() {
       }
       if (typeof stored.animateAlbumBackground === "boolean") {
         setAnimateAlbumBackground(stored.animateAlbumBackground);
+      }
+      if (typeof stored.animatePlayer === "boolean") {
+        setAnimatePlayer(stored.animatePlayer);
       }
       if (typeof stored.checkUpdatesOnStartup === "boolean") {
         setCheckUpdatesOnStartup(stored.checkUpdatesOnStartup);
@@ -218,9 +220,9 @@ export default function Home() {
     if (!settingsLoaded) return;
     window.localStorage.setItem(
       "soundcloudy_settings",
-      JSON.stringify({ autoplayNext, crossfadeEnabled, crossfadeDuration, animateAlbumArtWhenInactive, animateAlbumBackground, staticBackgroundColor, checkUpdatesOnStartup, automaticUpdates, theme: appTheme, equalizer }),
+      JSON.stringify({ autoplayNext, crossfadeEnabled, crossfadeDuration, animateAlbumArtWhenInactive, animateAlbumBackground, animatePlayer, staticBackgroundColor, checkUpdatesOnStartup, automaticUpdates, theme: appTheme, equalizer }),
     );
-  }, [settingsLoaded, autoplayNext, crossfadeEnabled, crossfadeDuration, animateAlbumArtWhenInactive, animateAlbumBackground, staticBackgroundColor, checkUpdatesOnStartup, automaticUpdates, appTheme, equalizer]);
+  }, [settingsLoaded, autoplayNext, crossfadeEnabled, crossfadeDuration, animateAlbumArtWhenInactive, animateAlbumBackground, animatePlayer, staticBackgroundColor, checkUpdatesOnStartup, automaticUpdates, appTheme, equalizer]);
   const addNotification = useCallback(
     (notification: Omit<AppNotification, "createdAt" | "read">) => {
       setNotifications((previous) => [
@@ -508,6 +510,9 @@ export default function Home() {
     useState<string>("");
   const [appBackgroundTransitioning, setAppBackgroundTransitioning] =
     useState(false);
+  const [pageDominantColor, setPageDominantColor] =
+    useState(staticBackgroundColor);
+  const [mobileTrackPageArtwork, setMobileTrackPageArtwork] = useState("");
   const [crossfadeBackground, setCrossfadeBackground] = useState<{
     artwork: string;
     durationSeconds: number;
@@ -517,6 +522,7 @@ export default function Home() {
     trackId: number | null;
     isPlaying: boolean;
   }>({ trackId: null, isPlaying: false });
+  const [playerCurrentTime, setPlayerCurrentTime] = useState(0);
   const contextMenuRef = useRef<HTMLDivElement | null>(null);
   const sidebarPlaylistMenuRef = useRef<HTMLDivElement | null>(null);
   const searchBoxRef = useRef<HTMLDivElement | null>(null);
@@ -558,10 +564,12 @@ export default function Home() {
   const inflightRelatedQueueSeedsRef = useRef<Set<number>>(new Set());
   const forceSearchSectionScrollRef = useRef(false);
   const trackPanelTimerRef = useRef<number | null>(null);
+  const trackPanelRestoreTimerRef = useRef<number | null>(null);
   const appBackgroundTimerRef = useRef<number | null>(null);
   const previousCurrentTrackRef = useRef<any>(null);
   const CACHE_DURATION = 5 * 60 * 1000; // 5 minutes
   const TRACK_PANEL_ANIMATION_MS = 320;
+  const TRACK_PANEL_MAXIMIZED_MINIMIZE_MS = 1200;
 
   const clearTrackPanelTimer = () => {
     if (typeof window === "undefined") return;
@@ -571,13 +579,40 @@ export default function Home() {
     }
   };
 
-  const scheduleTrackPanelState = (callback: () => void) => {
+  const scheduleTrackPanelState = (
+    callback: () => void,
+    delay = TRACK_PANEL_ANIMATION_MS,
+  ) => {
     if (typeof window === "undefined") return;
     clearTrackPanelTimer();
     trackPanelTimerRef.current = window.setTimeout(() => {
       trackPanelTimerRef.current = null;
       callback();
-    }, TRACK_PANEL_ANIMATION_MS);
+    }, delay);
+  };
+
+  const clearTrackPanelRestoreTimer = () => {
+    if (trackPanelRestoreTimerRef.current !== null) {
+      window.clearTimeout(trackPanelRestoreTimerRef.current);
+      trackPanelRestoreTimerRef.current = null;
+    }
+  };
+
+  const toggleTrackPanelMaximized = () => {
+    clearTrackPanelRestoreTimer();
+
+    if (trackPanelMaximized) {
+      setTrackPanelMaximized(false);
+      setTrackPanelRestoring(true);
+      trackPanelRestoreTimerRef.current = window.setTimeout(() => {
+        trackPanelRestoreTimerRef.current = null;
+        setTrackPanelRestoring(false);
+      }, window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 480);
+      return;
+    }
+
+    setTrackPanelRestoring(false);
+    setTrackPanelMaximized(true);
   };
 
   const scrollToTop = () => {
@@ -800,6 +835,7 @@ export default function Home() {
       trackId: currentTrack?.id ?? null,
       isPlaying: prev.trackId === currentTrack?.id ? prev.isPlaying : false,
     }));
+    setPlayerCurrentTime(0);
   }, [currentTrack?.id]);
 
   useEffect(() => {
@@ -1184,6 +1220,7 @@ export default function Home() {
       setTrackPanelMinimized(false);
       setViewingTrack(false);
       setSelectedTrack(null);
+      setTrackPanelMaximized(false);
       setTrackPanelState("open");
       return;
     }
@@ -3867,6 +3904,53 @@ export default function Home() {
     : selectedPlaylist
       ? getPlaylistCover(selectedPlaylist)
       : undefined;
+  const currentTrackArtwork =
+    currentTrack?.artwork_url?.replace?.("-large", "-t500x500") ||
+    currentTrack?.user?.avatar_url?.replace?.("-large", "-t500x500") ||
+    "";
+  const contextualArtwork =
+    isMobileViewport && mobileTrackPageArtwork
+      ? mobileTrackPageArtwork
+      : viewingTrack
+        ? selectedTrack?.artwork_url?.replace?.("-large", "-t500x500") ||
+          selectedTrack?.user?.avatar_url?.replace?.("-large", "-t500x500") ||
+          currentTrackArtwork
+        : selectedPlaylist
+          ? displayCover || currentTrackArtwork
+          : viewingArtist
+            ? selectedArtist?.avatar_url?.replace?.("-large", "-t500x500") ||
+              selectedArtist?.picture_url ||
+              selectedArtist?.visuals?.visual_url ||
+              currentTrackArtwork
+            : currentTrackArtwork;
+
+  useEffect(() => {
+    let cancelled = false;
+    if (
+      !contextualArtwork ||
+      !/^https:\/\/i[1-4]\.sndcdn\.com\//i.test(contextualArtwork)
+    ) {
+      setPageDominantColor(staticBackgroundColor);
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    getArtworkDominantColor(contextualArtwork)
+      .then((color) => {
+        if (!cancelled) setPageDominantColor(color);
+      })
+      .catch((error: unknown) => {
+        if (!cancelled) {
+          setPageDominantColor(staticBackgroundColor);
+          console.warn("Could not derive the page color from its artwork:", error);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [contextualArtwork, staticBackgroundColor]);
 
   useEffect(() => {
     const header = playlistHeaderRef.current;
@@ -4328,7 +4412,7 @@ export default function Home() {
     "--app-bg-previous": appBackgroundPrevious
       ? `url("${appBackgroundPrevious}")`
       : "none",
-    "--app-static-background": staticBackgroundColor,
+    "--app-static-background": pageDominantColor,
   } as CSSProperties;
 
   return (
@@ -5055,6 +5139,8 @@ export default function Home() {
             spectrum={audioSpectrum}
             animateAlbumBackground={animateAlbumBackground}
             onAnimateAlbumBackgroundChange={setAnimateAlbumBackground}
+            animatePlayer={animatePlayer}
+            onAnimatePlayerChange={setAnimatePlayer}
             staticBackgroundColor={staticBackgroundColor}
             onStaticBackgroundColorChange={setStaticBackgroundColor}
             checkUpdatesOnStartup={checkUpdatesOnStartup}
@@ -6684,7 +6770,10 @@ export default function Home() {
           className="track-panel-restore"
           onClick={() => {
             clearTrackPanelTimer();
+            clearTrackPanelRestoreTimer();
             setTrackPanelMinimized(false);
+            setTrackPanelMaximized(false);
+            setTrackPanelRestoring(false);
             setTrackPanelState("opening");
             scheduleTrackPanelState(() => setTrackPanelState("open"));
           }}
@@ -6709,33 +6798,59 @@ export default function Home() {
       selectedTrack ? (
         <TrackDetailView
           track={selectedTrack}
+          currentTime={
+            Number(selectedTrack.id) === Number(currentTrack?.id)
+              ? playerCurrentTime
+              : 0
+          }
+          isCurrentTrack={
+            Number(selectedTrack.id) === Number(currentTrack?.id)
+          }
           panelState={trackPanelState}
           onArtistClick={handleArtistClick}
           onPlayTrack={handleTrackPanelPlay}
+          isMaximized={trackPanelMaximized}
+          isRestoring={trackPanelRestoring}
+          onToggleMaximize={toggleTrackPanelMaximized}
           onClose={() => {
             clearTrackPanelTimer();
+            clearTrackPanelRestoreTimer();
             setTrackPanelMinimized(false);
             setTrackPanelState("closing");
             scheduleTrackPanelState(() => {
               setViewingTrack(false);
               setSelectedTrack(null);
               setTrackPanelMinimized(false);
+              setTrackPanelMaximized(false);
+              setTrackPanelRestoring(false);
               setTrackPanelState("open");
             });
           }}
           onMinimize={() => {
             clearTrackPanelTimer();
+            clearTrackPanelRestoreTimer();
+            setTrackPanelRestoring(false);
             setTrackPanelState("minimizing");
             scheduleTrackPanelState(() => {
               setTrackPanelMinimized(true);
+              setTrackPanelMaximized(false);
+              setTrackPanelRestoring(false);
               setTrackPanelState("minimized");
-            });
+            }, trackPanelMaximized
+              ? window.matchMedia("(prefers-reduced-motion: reduce)").matches
+                ? 0
+                : TRACK_PANEL_MAXIMIZED_MINIMIZE_MS
+              : TRACK_PANEL_ANIMATION_MS);
           }}
         />
       ) : null}
 
       <Player
         currentTrack={currentTrack}
+        onPlaybackTimeChange={setPlayerCurrentTime}
+        animatePlayer={animatePlayer}
+        onMobileTrackPageChange={setMobileTrackPageArtwork}
+        staticBackgroundColor={pageDominantColor}
         onPrevious={handlePrevious}
         onNext={handleNext}
         onTrackEnd={() => {
