@@ -14,6 +14,18 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ipcRenderer.invoke("history-play-history", limit),
   reportPlayViaWeb: (trackId) =>
     ipcRenderer.invoke("soundcloud-report-play", trackId),
+  recordPlayHistoryViaWeb: (trackId, contextUrn) =>
+    ipcRenderer.invoke("soundcloud-record-play-history", trackId, contextUrn),
+  toggleLikeViaWeb: (trackId, like) =>
+    ipcRenderer.invoke("soundcloud-toggle-like", trackId, like),
+  fetchLikesViaWeb: (url) =>
+    ipcRenderer.invoke("soundcloud-fetch-likes", url),
+  checkLikesViaWeb: (trackIds) =>
+    ipcRenderer.invoke("soundcloud-check-likes", trackIds),
+  fetchPlaylistsViaWeb: () =>
+    ipcRenderer.invoke("soundcloud-fetch-playlists"),
+  updatePlaylistTrackViaWeb: (playlistId, trackId, action) =>
+    ipcRenderer.invoke("soundcloud-update-playlist-track", playlistId, trackId, action),
   fetchDiscoverSelections: () => ipcRenderer.invoke("discover-selections"),
   historyWebLogin: () => ipcRenderer.invoke("history-web-login"),
   updates: {

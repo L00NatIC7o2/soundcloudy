@@ -5,6 +5,9 @@ import {
   getSoundCloudCredentialFingerprint,
 } from "../../../apps/backend/src/server/auth/soundcloud";
 
+const isDebugEnabled = (flagName: string) =>
+  process.env.SOUNDCLOUDY_DEBUG_ALL === "1" || process.env[flagName] === "1";
+
 export default async function handler(
   req: NextApiRequest,
   res: NextApiResponse,
@@ -25,7 +28,7 @@ export default async function handler(
       return res.status(400).json({ error: "Missing access_token" });
     }
 
-    console.info("Importing SoundCloud OAuth credentials into local session", {
+    if (isDebugEnabled("SOUNDCLOUDY_DEBUG_AUTH")) console.info("Importing SoundCloud OAuth credentials into local session", {
       accessTokenFingerprint: getSoundCloudCredentialFingerprint(accessToken),
       refreshTokenFingerprint: getSoundCloudCredentialFingerprint(refreshToken),
       source: "request_body",
@@ -68,7 +71,7 @@ export default async function handler(
     return res.status(401).json({ error: "Invalid SoundCloud session" });
   }
 
-  console.info("Importing SoundCloud OAuth credentials into local session", {
+  if (isDebugEnabled("SOUNDCLOUDY_DEBUG_AUTH")) console.info("Importing SoundCloud OAuth credentials into local session", {
     accessTokenFingerprint: getSoundCloudCredentialFingerprint(access_token),
     refreshTokenFingerprint: getSoundCloudCredentialFingerprint(
       typeof refresh_token === "string" ? refresh_token : null,

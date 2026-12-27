@@ -29,7 +29,7 @@ const shellStyle: React.CSSProperties = {
   minHeight: "100vh",
   color: "white",
   background:
-    "radial-gradient(circle at top, rgba(255,85,0,0.26), transparent 34%), linear-gradient(180deg, #111 0%, #050505 100%)",
+    "radial-gradient(circle at top, rgba(255,255,255,0.22), transparent 34%), linear-gradient(180deg, #111 0%, #050505 100%)",
   fontFamily:
     '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
 };
@@ -601,7 +601,7 @@ export default function MobilePage() {
               background:
                 localTrack
                   ? `linear-gradient(180deg, rgba(0,0,0,0.06), rgba(0,0,0,0.58)), url("${getTrackArtwork(localTrack)}") center/cover`
-                  : "linear-gradient(135deg, rgba(255,85,0,0.9), rgba(255,133,60,0.22))",
+                  : "linear-gradient(135deg, rgba(255,255,255,0.9), rgba(255,255,255,0.22))",
               minHeight: 260,
               display: "grid",
               alignItems: "end",
@@ -671,7 +671,7 @@ export default function MobilePage() {
                   style={{
                     width: `${localProgressPercent}%`,
                     height: "100%",
-                    background: "linear-gradient(90deg, #ff5500, #ff8a3d)",
+                    background: "linear-gradient(90deg, #ffffff, rgba(255,255,255,0.85))",
                     transition: "width 220ms linear",
                   }}
                 />
@@ -764,7 +764,7 @@ export default function MobilePage() {
                   style={{
                     width: `${desktopProgressPercent}%`,
                     height: "100%",
-                    background: "linear-gradient(90deg, #ff5500, #ff8a3d)",
+                    background: "linear-gradient(90deg, #ffffff, rgba(255,255,255,0.85))",
                   }}
                 />
               </div>
@@ -904,7 +904,7 @@ const primaryButtonStyle: React.CSSProperties = {
   border: 0,
   borderRadius: 999,
   padding: "12px 16px",
-  background: "linear-gradient(135deg, #ff5500, #ff7c2f)",
+  background: "linear-gradient(135deg, #ffffff, rgba(255,255,255,0.85))",
   color: "white",
   fontWeight: 800,
   cursor: "pointer",

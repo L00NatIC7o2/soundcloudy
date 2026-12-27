@@ -10,19 +10,27 @@ import {
   getPersonalDataCache,
   setPersonalDataCache,
 } from "../../apps/backend/src/server/cache/personalData";
+import {
+  getSoundCloudV2Headers,
+  getSoundCloudV2Params,
+  resolveSoundCloudV2Credentials,
+  type SoundCloudV2Credentials,
+} from "../../src/server/soundcloud/v2Client";
 
 const PERSONAL_CACHE_TTL_MS = 2 * 60 * 1000;
 
 const fetchLikesResponse = async (
   endpoint: string,
   auth: SoundCloudAuthContext,
+  creds: SoundCloudV2Credentials,
   params?: Record<string, unknown>,
 ) => {
   return await axios.get(endpoint, {
-    headers: {
-      Authorization: auth.headerValue,
+    headers: getSoundCloudV2Headers(auth.rawToken, creds),
+    params: {
+      ...getSoundCloudV2Params(creds),
+      ...(params || {}),
     },
-    params,
     timeout: 10000,
   });
 };
@@ -43,6 +51,7 @@ export default async function handler(
   }
 
   if (!auth) {
+    res.setHeader("Cache-Control", "no-store");
     return res.status(401).json({ error: "Not authenticated", likes: [] });
   }
 
@@ -70,50 +79,46 @@ export default async function handler(
     return res.json(cachedLikes);
   }
 
+  const creds = await resolveSoundCloudV2Credentials(req, res);
+
   try {
     const endpoint =
       typeof nextHref === "string" && nextHref.length > 0
         ? nextHref
         : currentUserId
-          ? `https://api.soundcloud.com/users/${currentUserId}/likes/tracks`
-          : "https://api.soundcloud.com/me/likes/tracks";
+          ? `https://api-v2.soundcloud.com/users/${currentUserId}/track_likes`
+          : "https://api-v2.soundcloud.com/me/track_likes";
     const endpointParams =
       typeof nextHref === "string" && nextHref.length > 0
         ? undefined
         : {
             limit: limitNum,
-            linked_partitioning: true,
+            linked_partitioning: 1,
           };
 
     let response;
     try {
-      console.log("Likes route - calling SoundCloud endpoint:", endpoint);
-      console.log(
-        "Likes route - current session userId:",
-        sessionState?.session?.userId,
-        "tokens.userId:",
-        sessionState?.tokens?.userId,
+      response = await fetchLikesResponse(
+        endpoint,
+        auth,
+        creds,
+        endpointParams,
       );
-      console.log("Likes route - auth header present:", !!auth?.headerValue);
-      response = await fetchLikesResponse(endpoint, auth, endpointParams);
     } catch (error: any) {
-      if (error.response?.status === 401) {
-        console.warn(
-          "Likes route - received 401 from SoundCloud, attempting refresh",
-        );
+      const status = error.response?.status;
+      if (status === 401 || status === 403) {
         const refreshedAuth = await refreshSoundCloudAuth(req, res, {
           force: true,
+          clearOnFailure: false,
         });
-        console.log(
-          "Likes route - refresh result:",
-          !!refreshedAuth?.headerValue,
-        );
         if (!refreshedAuth) {
+          res.setHeader("Cache-Control", "no-store");
           return res.status(200).json({
             likes: [],
             hasMore: false,
             nextHref: null,
-            transientAuthError: true,
+            transientAuthError: status === 401,
+            forbidden: status === 403,
           });
         }
 
@@ -123,35 +128,37 @@ export default async function handler(
             ? endpoint
             : currentUserId
               ? endpoint
-              : "https://api.soundcloud.com/me/likes/tracks";
+              : "https://api-v2.soundcloud.com/me/track_likes";
         try {
           response = await fetchLikesResponse(
             retryEndpoint,
             refreshedAuth,
+            creds,
             endpointParams,
           );
         } catch (retryError: any) {
-          if (retryError.response?.status === 401) {
+          const retryStatus = retryError.response?.status;
+          if (retryStatus === 401 || retryStatus === 403) {
+            res.setHeader("Cache-Control", "no-store");
             return res.status(200).json({
               likes: [],
               hasMore: false,
               nextHref: null,
-              transientAuthError: true,
+              transientAuthError: retryStatus === 401,
+              forbidden: retryStatus === 403,
             });
           }
 
           throw retryError;
         }
-      } else if (
-        typeof nextHref !== "string" &&
-        [404, 405].includes(error.response?.status)
-      ) {
+      } else if (typeof nextHref !== "string" && [404, 405].includes(status)) {
         response = await fetchLikesResponse(
-          "https://api.soundcloud.com/me/likes/tracks",
+          "https://api-v2.soundcloud.com/me/track_likes",
           auth,
+          creds,
           {
             limit: limitNum,
-            linked_partitioning: true,
+            linked_partitioning: 1,
           },
         );
       } else {
@@ -189,15 +196,19 @@ export default async function handler(
     console.error(
       "Likes error:",
       error.response?.status,
+      "clientId:",
+      creds.clientId,
       error.response?.data || error.message,
     );
 
-    if (error.response?.status === 401) {
+    res.setHeader("Cache-Control", "no-store");
+    if (error.response?.status === 401 || error.response?.status === 403) {
       return res.status(200).json({
         likes: [],
         hasMore: false,
         nextHref: null,
-        transientAuthError: true,
+        transientAuthError: error.response?.status === 401,
+        forbidden: error.response?.status === 403,
       });
     }
 

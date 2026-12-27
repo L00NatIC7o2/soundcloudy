@@ -1,5 +1,6 @@
 import { memo, useEffect, useRef, useState } from "react";
 import Toast from "./Toast";
+import { updatePlaylistTrackRequest } from "../lib/soundcloudMutations";
 
 const PLAYLIST_CACHE_TTL_MS = 60_000;
 let cachedPlaylists: Playlist[] | null = null;
@@ -122,11 +123,11 @@ const MobilePlaylistSheet = memo(function MobilePlaylistSheet({
 
     const attemptAdd = async (): Promise<void> => {
       try {
-        const response = await fetch("/api/add-to-playlist", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ playlistId, trackId }),
-        });
+        const response = await updatePlaylistTrackRequest(
+          playlistId,
+          trackId,
+          "add",
+        );
 
         if (!response.ok) {
           if (response.status === 401) {
@@ -134,14 +135,8 @@ const MobilePlaylistSheet = memo(function MobilePlaylistSheet({
             setAddingTo(null);
             return;
           }
+          const errorBody = response.data || {};
           if (response.status === 403) {
-            const text = await response.text();
-            let errorBody: any = {};
-            try {
-              errorBody = JSON.parse(text);
-            } catch {
-              errorBody = { raw: text };
-            }
             const msg = errorBody.error || "Request rate limited by SoundCloud";
             if (msg.includes("Quota") && retryCount < maxRetries) {
               retryCount++;
@@ -151,18 +146,10 @@ const MobilePlaylistSheet = memo(function MobilePlaylistSheet({
             }
             throw new Error(msg);
           }
-          const text = await response.text();
-          let errorBody: any = {};
-          try {
-            errorBody = JSON.parse(text);
-          } catch {
-            errorBody = { raw: text };
-          }
           throw new Error(
             errorBody.error ||
               errorBody.message ||
               errorBody.raw ||
-              response.statusText ||
               "Failed to add to playlist",
           );
         }
@@ -202,21 +189,14 @@ const MobilePlaylistSheet = memo(function MobilePlaylistSheet({
     setRemovingFrom(playlistId);
 
     try {
-      const response = await fetch("/api/remove-from-playlist", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ playlistId, trackId }),
-      });
+      const response = await updatePlaylistTrackRequest(
+        playlistId,
+        trackId,
+        "remove",
+      );
 
       if (!response.ok) {
-        const text = await response.text();
-        let errorBody: any = {};
-        try {
-          errorBody = JSON.parse(text);
-        } catch {
-          errorBody = { raw: text };
-        }
-        throw new Error(errorBody.error || "Failed to remove from playlist");
+        throw new Error(response.data.error || "Failed to remove from playlist");
       }
 
       const playlist = playlists.find((p) => p.id === playlistId);

@@ -6,6 +6,11 @@ import {
   refreshSoundCloudAuth,
 } from "../../src/server/auth/soundcloud";
 import { invalidatePersonalDataCache } from "../../apps/backend/src/server/cache/personalData";
+import {
+  getSoundCloudV2Headers,
+  getSoundCloudV2Params,
+  resolveSoundCloudV2Credentials,
+} from "../../src/server/soundcloud/v2Client";
 
 export default async function handler(
   req: NextApiRequest,
@@ -34,27 +39,31 @@ export default async function handler(
   if (!trackId) {
     return res.status(400).json({ error: "Missing trackId" });
   }
+  if (!currentUserId) {
+    return res.status(401).json({ error: "Missing SoundCloud user ID" });
+  }
+
+  const creds = await resolveSoundCloudV2Credentials(req, res);
 
   const sendLikeRequest = async (activeAuth: typeof auth) => {
     if (!activeAuth) {
       throw new Error("Missing auth context");
     }
 
+    const endpoint = `https://api-v2.soundcloud.com/users/${encodeURIComponent(
+      String(currentUserId),
+    )}/track_likes/${encodeURIComponent(String(trackId))}`;
+    const config = {
+      params: getSoundCloudV2Params(creds),
+      headers: getSoundCloudV2Headers(activeAuth.rawToken, creds),
+      timeout: 8000,
+    };
+
     if (like) {
-      return axios.post(
-        `https://api.soundcloud.com/likes/tracks/${trackId}`,
-        {},
-        {
-          headers: { Authorization: activeAuth.headerValue },
-          timeout: 5000,
-        },
-      );
+      return axios.put(endpoint, null, config);
     }
 
-    return axios.delete(`https://api.soundcloud.com/likes/tracks/${trackId}`, {
-      headers: { Authorization: activeAuth.headerValue },
-      timeout: 5000,
-    });
+    return axios.delete(endpoint, config);
   };
 
   try {

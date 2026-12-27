@@ -9,8 +9,15 @@ import {
   getPersonalDataCache,
   setPersonalDataCache,
 } from "../../apps/backend/src/server/cache/personalData";
+import {
+  getSoundCloudV2Headers,
+  getSoundCloudV2Params,
+  resolveSoundCloudV2Credentials,
+} from "../../src/server/soundcloud/v2Client";
 
 const PERSONAL_CACHE_TTL_MS = 5 * 60 * 1000;
+const isDebugEnabled = (flagName: string) =>
+  process.env.SOUNDCLOUDY_DEBUG_ALL === "1" || process.env[flagName] === "1";
 
 export default async function handler(
   req: NextApiRequest,
@@ -26,7 +33,9 @@ export default async function handler(
     }
   }
 
-  console.log("Playlists API - token exists:", !!auth?.rawToken);
+  if (isDebugEnabled("SOUNDCLOUDY_DEBUG_PLAYLISTS")) {
+    console.log("Playlists API - token exists:", !!auth?.rawToken);
+  }
 
   if (!auth) {
     return res.status(401).json({ error: "Not authenticated" });
@@ -48,19 +57,19 @@ export default async function handler(
     return res.json({ playlists: cachedPlaylists });
   }
 
+  const creds = await resolveSoundCloudV2Credentials(req, res);
+
   try {
     let response;
     try {
       response = await axios.get(
-        `https://api.soundcloud.com/users/${currentUserId}/playlists`,
+        `https://api-v2.soundcloud.com/users/${currentUserId}/playlists`,
         {
-          headers: {
-            Authorization: auth.headerValue,
-          },
-          params: {
+          headers: getSoundCloudV2Headers(auth.rawToken, creds),
+          params: getSoundCloudV2Params(creds, {
             limit: 50,
             linked_partitioning: 1,
-          },
+          }),
           timeout: 10000,
         },
       );
@@ -79,15 +88,22 @@ export default async function handler(
         auth = refreshedAuth;
         sessionState = await getStoredSoundCloudSession(req, res);
         response = await axios.get(
-          `https://api.soundcloud.com/users/${currentUserId}/playlists`,
+          `https://api-v2.soundcloud.com/users/${currentUserId}/playlists`,
           {
-            headers: {
-              Authorization: refreshedAuth.headerValue,
-            },
-            params: {
+            headers: getSoundCloudV2Headers(refreshedAuth.rawToken, creds),
+            params: getSoundCloudV2Params(creds, {
               limit: 50,
               linked_partitioning: 1,
-            },
+            }),
+            timeout: 10000,
+          },
+        );
+      } else if (error.response?.status === 403) {
+        response = await axios.get(
+          `https://api.soundcloud.com/users/${currentUserId}/playlists`,
+          {
+            headers: { Authorization: auth.headerValue },
+            params: { limit: 50, linked_partitioning: 1 },
             timeout: 10000,
           },
         );
@@ -96,11 +112,13 @@ export default async function handler(
       }
     }
 
-    console.log("SoundCloud API response:", response.status);
-    console.log(
-      "Playlists count:",
-      response.data.collection?.length || response.data.length || 0,
-    );
+    if (isDebugEnabled("SOUNDCLOUDY_DEBUG_PLAYLISTS")) {
+      console.log("SoundCloud API response:", response.status);
+      console.log(
+        "Playlists count:",
+        response.data.collection?.length || response.data.length || 0,
+      );
+    }
 
     const playlists = (response.data.collection || response.data || []).filter(
       (playlist: any) => Number(playlist?.user?.id) === currentUserId,

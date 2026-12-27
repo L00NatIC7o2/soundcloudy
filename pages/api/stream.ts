@@ -589,7 +589,7 @@ export default async function handler(
       resolvedStream = await getStreamUrl(trackId, auth, preferCbc);
     }
 
-    if (process.env.NODE_ENV === "development") {
+    if (process.env.NODE_ENV === "development" || process.env.SOUNDCLOUDY_DEBUG_PLAYBACK === "1" || process.env.SOUNDCLOUDY_DEBUG_ALL === "1") {
       console.info(
         `[SoundCloud] Resolved playback stream for track ${trackId}${resolvedStream.drmProtected ? ` (${resolvedStream.drmProtocol})` : ""}`,
       );

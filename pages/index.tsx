@@ -19,6 +19,13 @@ import MobileSidebar from "../src/components/MobileSidebar";
 import TrackDetailView from "../src/components/TrackDetailView";
 import Toast from "../src/components/Toast";
 import { getArtworkDominantColor } from "../src/lib/dominantColor";
+import {
+  checkLikesRequest,
+  fetchLikesRequest,
+  fetchOwnedPlaylistsRequest,
+  toggleTrackLikeRequest,
+  updatePlaylistTrackRequest,
+} from "../src/lib/soundcloudMutations";
 import dynamic from "next/dynamic";
 import GirlfriendLogin from "./girlfriend";
 
@@ -86,14 +93,21 @@ export default function Home() {
   const [currentTrack, setCurrentTrack] = useState<any>(null);
   const [sidebarExpanded, setSidebarExpanded] = useState(false);
   const [isAuthenticated, setIsAuthenticated] = useState(false);
-  const [authenticatedUserId, setAuthenticatedUserId] = useState<string | number | null>(null);
+  const [authenticatedUserId, setAuthenticatedUserId] = useState<
+    string | number | null
+  >(null);
   const [authChecking, setAuthChecking] = useState(true);
   const [startupRateLimited, setStartupRateLimited] = useState(false);
   const [viewingLikes, setViewingLikes] = useState(false);
   const [viewingProfile, setViewingProfile] = useState(false);
   const [userProfile, setUserProfile] = useState<any>(null);
-  const [editingProfileTrack, setEditingProfileTrack] = useState<{ id: string; title: string } | null>(null);
-  const [savingProfileTrackId, setSavingProfileTrackId] = useState<string | null>(null);
+  const [editingProfileTrack, setEditingProfileTrack] = useState<{
+    id: string;
+    title: string;
+  } | null>(null);
+  const [savingProfileTrackId, setSavingProfileTrackId] = useState<
+    string | null
+  >(null);
   const [profileEditMessage, setProfileEditMessage] = useState("");
   const [profilePlaylists, setProfilePlaylists] = useState<any[]>([]);
   const [profileAlbums, setProfileAlbums] = useState<any[]>([]);
@@ -129,8 +143,7 @@ export default function Home() {
   const [crossfadeDuration, setCrossfadeDuration] = useState(5);
   const [animateAlbumBackground, setAnimateAlbumBackground] = useState(true);
   const [animatePlayer, setAnimatePlayer] = useState(true);
-  const [staticBackgroundColor, setStaticBackgroundColor] =
-    useState("#000000");
+  const [staticBackgroundColor, setStaticBackgroundColor] = useState("#000000");
   const [animateAlbumArtWhenInactive, setAnimateAlbumArtWhenInactive] =
     useState(false);
   const [checkUpdatesOnStartup, setCheckUpdatesOnStartup] = useState(true);
@@ -186,7 +199,9 @@ export default function Home() {
         setStaticBackgroundColor(stored.staticBackgroundColor);
       }
       if (Number.isFinite(stored.crossfadeDuration)) {
-        setCrossfadeDuration(Math.max(1, Math.min(12, stored.crossfadeDuration)));
+        setCrossfadeDuration(
+          Math.max(1, Math.min(12, stored.crossfadeDuration)),
+        );
       }
       if (["default", "midnight", "light"].includes(stored.theme)) {
         setAppTheme(stored.theme);
@@ -195,7 +210,10 @@ export default function Home() {
         setEqualizer((current) => ({
           enabled: Boolean(stored.equalizer.enabled),
           low: Number.isFinite(stored.equalizer.low ?? stored.equalizer.bass)
-            ? Math.max(-12, Math.min(12, stored.equalizer.low ?? stored.equalizer.bass))
+            ? Math.max(
+                -12,
+                Math.min(12, stored.equalizer.low ?? stored.equalizer.bass),
+              )
             : current.low,
           lowMid: Number.isFinite(stored.equalizer.lowMid)
             ? Math.max(-12, Math.min(12, stored.equalizer.lowMid))
@@ -206,8 +224,13 @@ export default function Home() {
           highMid: Number.isFinite(stored.equalizer.highMid)
             ? Math.max(-12, Math.min(12, stored.equalizer.highMid))
             : current.highMid,
-          high: Number.isFinite(stored.equalizer.high ?? stored.equalizer.treble)
-            ? Math.max(-12, Math.min(12, stored.equalizer.high ?? stored.equalizer.treble))
+          high: Number.isFinite(
+            stored.equalizer.high ?? stored.equalizer.treble,
+          )
+            ? Math.max(
+                -12,
+                Math.min(12, stored.equalizer.high ?? stored.equalizer.treble),
+              )
             : current.high,
         }));
       }
@@ -220,15 +243,42 @@ export default function Home() {
     if (!settingsLoaded) return;
     window.localStorage.setItem(
       "soundcloudy_settings",
-      JSON.stringify({ autoplayNext, crossfadeEnabled, crossfadeDuration, animateAlbumArtWhenInactive, animateAlbumBackground, animatePlayer, staticBackgroundColor, checkUpdatesOnStartup, automaticUpdates, theme: appTheme, equalizer }),
+      JSON.stringify({
+        autoplayNext,
+        crossfadeEnabled,
+        crossfadeDuration,
+        animateAlbumArtWhenInactive,
+        animateAlbumBackground,
+        animatePlayer,
+        staticBackgroundColor,
+        checkUpdatesOnStartup,
+        automaticUpdates,
+        theme: appTheme,
+        equalizer,
+      }),
     );
-  }, [settingsLoaded, autoplayNext, crossfadeEnabled, crossfadeDuration, animateAlbumArtWhenInactive, animateAlbumBackground, animatePlayer, staticBackgroundColor, checkUpdatesOnStartup, automaticUpdates, appTheme, equalizer]);
+  }, [
+    settingsLoaded,
+    autoplayNext,
+    crossfadeEnabled,
+    crossfadeDuration,
+    animateAlbumArtWhenInactive,
+    animateAlbumBackground,
+    animatePlayer,
+    staticBackgroundColor,
+    checkUpdatesOnStartup,
+    automaticUpdates,
+    appTheme,
+    equalizer,
+  ]);
   const addNotification = useCallback(
     (notification: Omit<AppNotification, "createdAt" | "read">) => {
-      setNotifications((previous) => [
-        { ...notification, createdAt: Date.now(), read: false },
-        ...previous.filter((item) => item.id !== notification.id),
-      ].slice(0, 30));
+      setNotifications((previous) =>
+        [
+          { ...notification, createdAt: Date.now(), read: false },
+          ...previous.filter((item) => item.id !== notification.id),
+        ].slice(0, 30),
+      );
     },
     [],
   );
@@ -253,7 +303,8 @@ export default function Home() {
         addNotification({
           id: `update-error-${event.message || "unknown"}`,
           title: "Update check failed",
-          message: event.message || "The update service returned an unknown error.",
+          message:
+            event.message || "The update service returned an unknown error.",
         });
       } else if (
         event.status === "not-available" &&
@@ -279,25 +330,30 @@ export default function Home() {
     const unsubscribe = updatesApi.onEvent(handleUpdateEvent);
     updatesApi
       .getState()
-      .then((state: {
-        preferences?: {
-          checkOnStartup?: boolean;
-          automaticUpdates?: boolean;
-        };
-        latestEvent?: UpdateEvent;
-      }) => {
-        if (!active) return;
-        if (typeof state?.preferences?.checkOnStartup === "boolean") {
-          setCheckUpdatesOnStartup(state.preferences.checkOnStartup);
-        }
-        if (typeof state?.preferences?.automaticUpdates === "boolean") {
-          setAutomaticUpdates(state.preferences.automaticUpdates);
-        }
-        if (state?.latestEvent?.status && state.latestEvent.status !== "idle") {
-          handleUpdateEvent(state.latestEvent);
-        }
-        setUpdaterApiReady(true);
-      })
+      .then(
+        (state: {
+          preferences?: {
+            checkOnStartup?: boolean;
+            automaticUpdates?: boolean;
+          };
+          latestEvent?: UpdateEvent;
+        }) => {
+          if (!active) return;
+          if (typeof state?.preferences?.checkOnStartup === "boolean") {
+            setCheckUpdatesOnStartup(state.preferences.checkOnStartup);
+          }
+          if (typeof state?.preferences?.automaticUpdates === "boolean") {
+            setAutomaticUpdates(state.preferences.automaticUpdates);
+          }
+          if (
+            state?.latestEvent?.status &&
+            state.latestEvent.status !== "idle"
+          ) {
+            handleUpdateEvent(state.latestEvent);
+          }
+          setUpdaterApiReady(true);
+        },
+      )
       .catch((error: unknown) => {
         if (!active) return;
         addNotification({
@@ -321,7 +377,10 @@ export default function Home() {
     const updatesApi = (window as any).electronAPI?.updates;
     if (!updatesApi) return;
     updatesApi
-      .setPreferences({ checkOnStartup: checkUpdatesOnStartup, automaticUpdates })
+      .setPreferences({
+        checkOnStartup: checkUpdatesOnStartup,
+        automaticUpdates,
+      })
       .catch((error: unknown) => {
         addNotification({
           id: "update-preferences-save-error",
@@ -402,7 +461,10 @@ export default function Home() {
       case "error":
         return `Update check failed - ${updateEvent.message || "Unknown error"}`;
       case "unavailable":
-        return updateEvent.message || "Update checks require the installed desktop app.";
+        return (
+          updateEvent.message ||
+          "Update checks require the installed desktop app."
+        );
       default:
         return "Ready to check for updates.";
     }
@@ -510,8 +572,9 @@ export default function Home() {
     useState<string>("");
   const [appBackgroundTransitioning, setAppBackgroundTransitioning] =
     useState(false);
-  const [pageDominantColor, setPageDominantColor] =
-    useState(staticBackgroundColor);
+  const [pageDominantColor, setPageDominantColor] = useState(
+    staticBackgroundColor,
+  );
   const [mobileTrackPageArtwork, setMobileTrackPageArtwork] = useState("");
   const [crossfadeBackground, setCrossfadeBackground] = useState<{
     artwork: string;
@@ -604,10 +667,13 @@ export default function Home() {
     if (trackPanelMaximized) {
       setTrackPanelMaximized(false);
       setTrackPanelRestoring(true);
-      trackPanelRestoreTimerRef.current = window.setTimeout(() => {
-        trackPanelRestoreTimerRef.current = null;
-        setTrackPanelRestoring(false);
-      }, window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 480);
+      trackPanelRestoreTimerRef.current = window.setTimeout(
+        () => {
+          trackPanelRestoreTimerRef.current = null;
+          setTrackPanelRestoring(false);
+        },
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 480,
+      );
       return;
     }
 
@@ -707,7 +773,10 @@ export default function Home() {
               ),
             )
           : trackHeight;
-      const scrollTop = Math.min(maxScroll, Math.max(0, scrollTarget.scrollTop));
+      const scrollTop = Math.min(
+        maxScroll,
+        Math.max(0, scrollTarget.scrollTop),
+      );
       const maxThumbTop = Math.max(0, trackHeight - thumbHeight);
       const thumbTop =
         maxScroll > 0 ? (scrollTop / maxScroll) * maxThumbTop : 0;
@@ -730,7 +799,7 @@ export default function Home() {
         String(maxScroll > 0 ? Math.round((scrollTop / maxScroll) * 100) : 0),
       );
       setMainPageScrollable((current) =>
-        current === (maxScroll > 0) ? current : maxScroll > 0,
+        current === maxScroll > 0 ? current : maxScroll > 0,
       );
     };
     const scheduleScrollbarUpdate = () => {
@@ -871,7 +940,11 @@ export default function Home() {
         window.clearTimeout(appBackgroundTimerRef.current);
         appBackgroundTimerRef.current = null;
       }
-      if (appBackgroundCurrent || appBackgroundPrevious || appBackgroundTransitioning) {
+      if (
+        appBackgroundCurrent ||
+        appBackgroundPrevious ||
+        appBackgroundTransitioning
+      ) {
         setAppBackgroundCurrent("");
         setAppBackgroundPrevious("");
         setAppBackgroundTransitioning(false);
@@ -887,10 +960,7 @@ export default function Home() {
       currentTrack?.user?.avatar_url?.replace?.("-large", "-t500x500") ||
       "";
 
-    if (
-      nextBackground &&
-      crossfadeBackground?.artwork === nextBackground
-    ) {
+    if (nextBackground && crossfadeBackground?.artwork === nextBackground) {
       if (appBackgroundTimerRef.current !== null) {
         window.clearTimeout(appBackgroundTimerRef.current);
         appBackgroundTimerRef.current = null;
@@ -1138,10 +1208,19 @@ export default function Home() {
       }
 
       try {
-        const response = await fetch("/api/playlists");
-        const data = await response.json();
+        const data = await fetchOwnedPlaylistsRequest();
+        const getPlaylistTime = (playlist: any) =>
+          Date.parse(
+            playlist?.last_modified ||
+              playlist?.modified_at ||
+              playlist?.created_at ||
+              "",
+          ) ||
+          Number(playlist?.modified_at) ||
+          0;
         const sorted = (data.playlists || [])
-          .sort((a: any, b: any) => (b.modified_at || 0) - (a.modified_at || 0))
+          .slice()
+          .sort((a: any, b: any) => getPlaylistTime(b) - getPlaylistTime(a))
           .slice(0, 5);
         setPlaylists(sorted);
 
@@ -1400,8 +1479,26 @@ export default function Home() {
             resolvedPlaylist.urn || resolvedPlaylist.id,
           )}`
         : "";
+      const ownerId =
+        resolvedPlaylist?.user_id ??
+        resolvedPlaylist?.user?.id ??
+        selectedArtist?.id ??
+        "";
+      const secretParam = resolvedPlaylist?.secret_token
+        ? `secret_token=${encodeURIComponent(String(resolvedPlaylist.secret_token))}`
+        : "";
+      const userParam = ownerId
+        ? `userId=${encodeURIComponent(String(ownerId))}`
+        : "";
+      const permalinkParam = resolvedPlaylist?.permalink_url
+        ? `permalink_url=${encodeURIComponent(String(resolvedPlaylist.permalink_url))}`
+        : "";
+      const extraParts = [secretParam, userParam, permalinkParam].filter(Boolean);
+      const mergedQuery = query
+        ? (extraParts.length ? `${query}&${extraParts.join("&")}` : query)
+        : (extraParts.length ? `?${extraParts.join("&")}` : "");
       const response = await fetch(
-        `/api/playlist/${encodeURIComponent(String(resolvedPlaylist.id))}${query}`,
+        `/api/playlist/${encodeURIComponent(String(resolvedPlaylist.id))}${mergedQuery}`,
       );
       const data = await response.json();
       const fallbackTracks = Array.isArray(resolvedPlaylist?.tracks)
@@ -1412,7 +1509,7 @@ export default function Home() {
           ? data.tracks
           : fallbackTracks;
       const seenTrackIds = new Set<string>();
-      const tracks = candidateTracks.filter((track: any) => {
+      const dedupedTracks = candidateTracks.filter((track: any) => {
         const id = track?.urn || track?.id;
         if (id === undefined || id === null) return true;
         const key = String(id);
@@ -1420,6 +1517,124 @@ export default function Home() {
         seenTrackIds.add(key);
         return true;
       });
+
+      const stubIds = dedupedTracks
+        .filter((t: any) => t && (!t.title || !t.media) && (t.id || t.urn))
+        .map((t: any) => String(t.id ?? String(t.urn).split(":").pop()));
+
+      let tracks = dedupedTracks;
+      if (stubIds.length > 0) {
+        const hydratedById = new Map<string, any>();
+        for (let i = 0; i < stubIds.length; i += 50) {
+          const chunk = stubIds.slice(i, i + 50);
+          try {
+            const stubRes = await fetch("/api/tracks-by-ids", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              credentials: "include",
+              body: JSON.stringify({ ids: chunk }),
+            });
+            if (!stubRes.ok) continue;
+            const stubData = await stubRes.json();
+            const list = Array.isArray(stubData?.tracks)
+              ? stubData.tracks
+              : Array.isArray(stubData)
+                ? stubData
+                : [];
+            for (const row of list) {
+              const rowId = row?.id ?? (row?.urn ? String(row.urn).split(":").pop() : null);
+              if (rowId !== null && rowId !== undefined) {
+                hydratedById.set(String(rowId), row);
+              }
+            }
+          } catch {
+            // Keep stubs if client hydration fails
+          }
+        }
+        if (hydratedById.size > 0) {
+          tracks = dedupedTracks.map((t: any) => {
+            const rawId = t?.id ?? (t?.urn ? String(t.urn).split(":").pop() : null);
+            const full = rawId !== null && rawId !== undefined ? hydratedById.get(String(rawId)) : null;
+            return full ? { ...t, ...full } : t;
+          });
+        }
+      }
+
+      if (tracks.length === 0 && data?.inaccessible && resolvedPlaylist?.permalink_url) {
+        try {
+          const resolveRes = await fetch("/api/resolve-tracks", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            credentials: "include",
+            body: JSON.stringify({ urls: [resolvedPlaylist.permalink_url] }),
+          });
+          if (resolveRes.ok) {
+            const resolveData = await resolveRes.json();
+            const resolved = Array.isArray(resolveData?.tracks) ? resolveData.tracks : [];
+            if (Array.isArray(resolved.tracks) && resolved.tracks.length > 0) {
+              tracks = resolved.tracks;
+            }
+          }
+        } catch {
+          // Fall through to search fallback
+        }
+      }
+
+      if (tracks.length === 0 && data?.inaccessible && resolvedPlaylist?.permalink_url) {
+        try {
+          const resolveRes = await fetch("/api/resolve-tracks", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            credentials: "include",
+            body: JSON.stringify({ urls: [resolvedPlaylist.permalink_url] }),
+          });
+          if (resolveRes.ok) {
+            const resolveData = await resolveRes.json();
+            const resolvedTracks = Array.isArray(resolveData?.tracks) ? resolveData.tracks : [];
+            if (resolvedTracks.length > 0) {
+              tracks = resolvedTracks;
+            }
+          }
+        } catch {
+          // Fall through to search fallback
+        }
+      }
+
+      if (tracks.length === 0 && data?.inaccessible && resolvedPlaylist?.title) {
+        const artistName =
+          resolvedPlaylist?.user?.username ||
+          resolvedPlaylist?.user?.full_name ||
+          selectedArtist?.username ||
+          "";
+        const searchQuery = `${artistName} ${resolvedPlaylist.title}`.trim();
+        try {
+          const searchRes = await fetch(
+            `/api/search?q=${encodeURIComponent(searchQuery)}&limit=25`,
+            { credentials: "include" },
+          );
+          if (searchRes.ok) {
+            const searchData = await searchRes.json();
+            const rawHits = Array.isArray(searchData?.collection)
+              ? searchData.collection
+              : Array.isArray(searchData?.tracks)
+                ? searchData.tracks
+                : [];
+            const normalizedArtist = artistName.toLowerCase();
+            const trackHits = rawHits.filter((item: any) => {
+              if (!item || item.kind === "playlist" || item.kind === "user") return false;
+              if (!normalizedArtist) return true;
+              const itemArtist = String(item?.user?.username || "").toLowerCase();
+              return itemArtist.includes(normalizedArtist) || normalizedArtist.includes(itemArtist);
+            });
+            if (trackHits.length > 0) {
+              tracks = trackHits;
+            }
+          }
+        } catch {
+          // Keep empty tracks if search fallback fails
+        }
+      }
+
       if (navigate) {
         setPlaylistTracks(tracks);
       }
@@ -1508,11 +1723,10 @@ export default function Home() {
     setLibraryLoading(true);
 
     try {
-      const [ownedResponse, likedResponse] = await Promise.all([
-        fetch("/api/playlists", { credentials: "include" }),
+      const [ownedData, likedResponse] = await Promise.all([
+        fetchOwnedPlaylistsRequest(),
         fetch("/api/likes-playlists", { credentials: "include" }),
       ]);
-      const ownedData = await ownedResponse.json();
       const likedData = await likedResponse.json();
       const ownedPlaylists = ownedData.playlists || [];
       const likedPlaylistsList = likedData.playlists || [];
@@ -1572,7 +1786,15 @@ export default function Home() {
         if (!playlist?.id) continue;
         playlistCoverFetchRef.current.add(playlist.id);
         try {
-          const response = await fetch(`/api/playlist/${playlist.id}`);
+          const ownerId = playlist?.user_id ?? playlist?.user?.id ?? "";
+          const params = new URLSearchParams();
+          if (playlist?.secret_token) params.set("secret_token", String(playlist.secret_token));
+          if (ownerId) params.set("userId", String(ownerId));
+          if (playlist?.permalink_url) params.set("permalink_url", String(playlist.permalink_url));
+          const qs = params.toString();
+          const response = await fetch(
+            `/api/playlist/${encodeURIComponent(String(playlist.id))}${qs ? `?${qs}` : ""}`,
+          );
           if (!response.ok) continue;
           const data = await response.json();
           const firstArtwork = data?.tracks?.[0]?.artwork_url;
@@ -2022,6 +2244,11 @@ export default function Home() {
       }
 
       const response = await fetch(url);
+
+      if (response.status === 429) {
+        console.warn("Search rate-limited (429); try again in a moment.");
+        return;
+      }
 
       if (!response.ok) {
         throw new Error(`API error: ${response.status}`);
@@ -2622,14 +2849,9 @@ export default function Home() {
   const addToLikedSongs = async (track: any) => {
     if (!track?.id) return;
     try {
-      const response = await fetch("/api/like", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ trackId: track.id, like: true }),
-      });
+      const response = await toggleTrackLikeRequest(track.id, true);
       if (!response.ok) {
-        const data = await response.json();
-        throw new Error(data.error || "Failed to like track");
+        throw new Error(response.data.error || "Failed to like track");
       }
     } catch (error) {
       console.error("Failed to like track:", error);
@@ -2670,10 +2892,6 @@ export default function Home() {
     }
   };
 
-  const fetchLikesUrl = async (url: string) => {
-    return fetch(url, { credentials: "include" });
-  };
-
   const fetchPagedLikes = async (fetchAll = false) => {
     const map: Record<number, boolean> = {};
     const collected: any[] = [];
@@ -2681,12 +2899,16 @@ export default function Home() {
     const limit = 50;
     while (true) {
       if (offset >= 200) break;
-      const resp = await fetchLikesUrl(
+      const data = await fetchLikesRequest(
         `/api/likes?offset=${offset}&limit=${limit}`,
       );
-      if (!resp.ok) break;
-      const data = await resp.json();
-      const likes = data.likes || data.tracks || [];
+      const likes = Array.isArray(data.likes) ? data.likes : [];
+      if (
+        likes.length === 0 &&
+        (data.forbidden || data.transientAuthError || (data as any).error)
+      ) {
+        break;
+      }
       for (const t of likes) {
         if (t && t.id) {
           map[t.id] = true;
@@ -2703,12 +2925,16 @@ export default function Home() {
     const url = nextHref
       ? `/api/likes?nextHref=${encodeURIComponent(nextHref)}`
       : `/api/likes?limit=${limit}`;
-    const resp = await fetchLikesUrl(url);
-    if (!resp.ok) {
-      throw new Error(`Failed to fetch likes page: ${resp.status}`);
+    const data = await fetchLikesRequest(url);
+    const likes = Array.isArray(data.likes) ? data.likes : [];
+    if (
+      likes.length === 0 &&
+      (data.forbidden ||
+        data.transientAuthError ||
+        typeof (data as any).error === "string")
+    ) {
+      throw new Error("Failed to fetch likes page");
     }
-    const data = await resp.json();
-    const likes = data.likes || data.tracks || [];
     return {
       likes,
       hasMore: Boolean(data.hasMore),
@@ -2805,17 +3031,9 @@ export default function Home() {
     setLikedTracks((prev) => ({ ...prev, [trackId]: nextLiked }));
     emitLikeUpdate(trackId, nextLiked, track);
     try {
-      const makeRequest = async () => {
-        return fetch("/api/like", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ trackId, like: nextLiked }),
-        });
-      };
-      const response = await makeRequest();
+      const response = await toggleTrackLikeRequest(trackId, nextLiked);
       if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(errorData.error || "Failed to update track like");
+        throw new Error(response.data.error || "Failed to update track like");
       }
       setLikedTracks((prev) => ({ ...prev, [trackId]: nextLiked }));
       emitLikeUpdate(trackId, nextLiked, track);
@@ -2917,16 +3135,12 @@ export default function Home() {
     (async () => {
       let completed = false;
       try {
-        const response = await fetch(
-          `/api/check-likes?trackIds=${missing.join(",")}`,
-          { credentials: "include" },
-        );
-        if (!response.ok) {
-          console.warn("Batch track-like check failed:", response.status);
+        const data = await checkLikesRequest(missing);
+        if (data.error && Object.keys(data.likes || {}).length === 0) {
+          console.warn("Batch track-like check failed:", data.status || data.error);
           return;
         }
 
-        const data = await response.json();
         const results = Object.entries(data.likes || {}).map(
           ([id, isLiked]) => ({
             id: Number(id),
@@ -2988,19 +3202,17 @@ export default function Home() {
     if (!track?.id || !currentPlaylistId) return;
 
     try {
-      const response = await fetch("/api/add-to-playlist", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          playlistId: currentPlaylistId,
-          trackId: track.id,
-        }),
-      });
+      const response = await updatePlaylistTrackRequest(
+        currentPlaylistId,
+        track.id,
+        "add",
+      );
       if (!response.ok) {
-        const data = await response.json().catch(() => ({}));
-        console.error("add-to-playlist failed", response.status, data);
+        console.error("add-to-playlist failed", response.status, response.data);
         throw new Error(
-          data.error || data.message || "Failed to add to playlist",
+          response.data.error ||
+            response.data.message ||
+            "Failed to add to playlist",
         );
       }
     } catch (error) {
@@ -3050,17 +3262,15 @@ export default function Home() {
   const removeFromSelectedPlaylist = async (track: any) => {
     if (!track?.id || !currentPlaylistId) return;
     try {
-      const response = await fetch("/api/remove-from-playlist", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          playlistId: currentPlaylistId,
-          trackId: track.id,
-        }),
-      });
+      const response = await updatePlaylistTrackRequest(
+        currentPlaylistId,
+        track.id,
+        "remove",
+      );
       if (!response.ok) {
-        const data = await response.json();
-        throw new Error(data.error || "Failed to remove from playlist");
+        throw new Error(
+          response.data.error || "Failed to remove from playlist",
+        );
       }
     } catch (error) {
       console.error("Failed to remove from playlist:", error);
@@ -3133,12 +3343,17 @@ export default function Home() {
     // fallback: do nothing
   };
 
-  const handleCrossfadeNext = useCallback((trackId: string) => {
-    const nextIndex = queue.findIndex((track: any) => String(track?.id) === trackId);
-    if (nextIndex < 0) return;
-    setCurrentQueueIndex(nextIndex);
-    setCurrentTrack(queue[nextIndex]);
-  }, [queue]);
+  const handleCrossfadeNext = useCallback(
+    (trackId: string) => {
+      const nextIndex = queue.findIndex(
+        (track: any) => String(track?.id) === trackId,
+      );
+      if (nextIndex < 0) return;
+      setCurrentQueueIndex(nextIndex);
+      setCurrentTrack(queue[nextIndex]);
+    },
+    [queue],
+  );
 
   // Handle previous track
   const handlePrevious = () => {
@@ -3845,12 +4060,13 @@ export default function Home() {
   const displayTitle = viewingLikes ? "Liked Songs" : selectedPlaylist?.title;
   const selectedPlaylistQueueActive = Boolean(
     selectedPlaylist &&
-      (Number(currentPlaylistId) === Number(selectedPlaylist.id) ||
-        Number(currentTrack?.playlistId) === Number(selectedPlaylist.id)),
+    (Number(currentPlaylistId) === Number(selectedPlaylist.id) ||
+      Number(currentTrack?.playlistId) === Number(selectedPlaylist.id)),
   );
   const selectedPlaylistIsPlaying =
     selectedPlaylistQueueActive && playerState.isPlaying;
-  const selectedPlaylistShuffleActive = selectedPlaylistQueueActive && isShuffle;
+  const selectedPlaylistShuffleActive =
+    selectedPlaylistQueueActive && isShuffle;
   const handlePlaylistHeaderShuffleClick = () => {
     if (!selectedPlaylist) return;
     if (!selectedPlaylistQueueActive || !currentTrack) {
@@ -3867,13 +4083,14 @@ export default function Home() {
       (track: any) => String(track.id) === String(currentTrack?.id),
     );
     const turnShuffleOn = !selectedPlaylistShuffleActive;
-    const current = currentIndex >= 0
-      ? playlistOrder[currentIndex]
-      : {
-          ...currentTrack,
-          playlistTitle: selectedPlaylist.title || null,
-          playlistId: selectedPlaylist.id || null,
-        };
+    const current =
+      currentIndex >= 0
+        ? playlistOrder[currentIndex]
+        : {
+            ...currentTrack,
+            playlistTitle: selectedPlaylist.title || null,
+            playlistId: selectedPlaylist.id || null,
+          };
     let remaining = turnShuffleOn
       ? playlistOrder.filter(
           (_track: any, index: number) => index !== currentIndex,
@@ -3943,7 +4160,10 @@ export default function Home() {
       .catch((error: unknown) => {
         if (!cancelled) {
           setPageDominantColor(staticBackgroundColor);
-          console.warn("Could not derive the page color from its artwork:", error);
+          console.warn(
+            "Could not derive the page color from its artwork:",
+            error,
+          );
         }
       });
 
@@ -4039,7 +4259,9 @@ export default function Home() {
       .filter((item: any) => isTrackItem(item));
 
     return (
-      <div className={`track-list${listVariant ? ` ${listVariant}-track-list` : ""}`}>
+      <div
+        className={`track-list${listVariant ? ` ${listVariant}-track-list` : ""}`}
+      >
         {trackItems.map((track: any, index: number) => {
           const resolvedTrack = resolveTrackItem(track);
           if (!resolvedTrack) return null;
@@ -4071,7 +4293,9 @@ export default function Home() {
                 decoding="async"
               />
               <div className="track-row-info">
-                {viewingProfile && rowKeyPrefix === "profile-track" && editingProfileTrack?.id === String(resolvedTrack.id) ? (
+                {viewingProfile &&
+                rowKeyPrefix === "profile-track" &&
+                editingProfileTrack?.id === String(resolvedTrack.id) ? (
                   <form
                     className="profile-track-edit"
                     onClick={(event) => event.stopPropagation()}
@@ -4082,20 +4306,42 @@ export default function Home() {
                       setSavingProfileTrackId(trackId);
                       setProfileEditMessage("");
                       try {
-                        const response = await fetch(`/api/track/${encodeURIComponent(trackId)}/update`, {
-                          method: "PATCH",
-                          headers: { "Content-Type": "application/json" },
-                          body: JSON.stringify({ title: editingProfileTrack.title }),
-                        });
+                        const response = await fetch(
+                          `/api/track/${encodeURIComponent(trackId)}/update`,
+                          {
+                            method: "PATCH",
+                            headers: { "Content-Type": "application/json" },
+                            body: JSON.stringify({
+                              title: editingProfileTrack.title,
+                            }),
+                          },
+                        );
                         const result = await response.json();
-                        if (!response.ok) throw new Error(result.error || "Could not update the track title.");
+                        if (!response.ok)
+                          throw new Error(
+                            result.error || "Could not update the track title.",
+                          );
                         const updatedTrack = result.track;
-                        setPlaylistTracks((items) => items.map((item) => String(item.id) === trackId ? { ...item, ...updatedTrack } : item));
-                        if (String(currentTrack?.id) === trackId) setCurrentTrack((item: any) => ({ ...item, ...updatedTrack }));
+                        setPlaylistTracks((items) =>
+                          items.map((item) =>
+                            String(item.id) === trackId
+                              ? { ...item, ...updatedTrack }
+                              : item,
+                          ),
+                        );
+                        if (String(currentTrack?.id) === trackId)
+                          setCurrentTrack((item: any) => ({
+                            ...item,
+                            ...updatedTrack,
+                          }));
                         setEditingProfileTrack(null);
-                        setProfileEditMessage("Track title updated on SoundCloud.");
+                        setProfileEditMessage(
+                          "Track title updated on SoundCloud.",
+                        );
                       } catch (error: any) {
-                        setProfileEditMessage(error?.message || "Could not update the track title.");
+                        setProfileEditMessage(
+                          error?.message || "Could not update the track title.",
+                        );
                       } finally {
                         setSavingProfileTrackId(null);
                       }
@@ -4106,27 +4352,51 @@ export default function Home() {
                       maxLength={200}
                       value={editingProfileTrack.title}
                       aria-label="Track title"
-                      onChange={(event) => setEditingProfileTrack({ ...editingProfileTrack, title: event.target.value })}
+                      onChange={(event) =>
+                        setEditingProfileTrack({
+                          ...editingProfileTrack,
+                          title: event.target.value,
+                        })
+                      }
                     />
-                    <button type="submit" disabled={savingProfileTrackId === String(resolvedTrack.id)}>
-                      {savingProfileTrackId === String(resolvedTrack.id) ? "Saving…" : "Save"}
+                    <button
+                      type="submit"
+                      disabled={
+                        savingProfileTrackId === String(resolvedTrack.id)
+                      }
+                    >
+                      {savingProfileTrackId === String(resolvedTrack.id)
+                        ? "SavingÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¾Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¾ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¾ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¾Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â¦ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¾Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¾ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¾Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â¦ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¦ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¾Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â¦ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¾Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¾ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¦ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¾Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â¦ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¦"
+                        : "Save"}
                     </button>
-                    <button type="button" onClick={() => setEditingProfileTrack(null)}>Cancel</button>
+                    <button
+                      type="button"
+                      onClick={() => setEditingProfileTrack(null)}
+                    >
+                      Cancel
+                    </button>
                   </form>
                 ) : (
                   <div className="track-row-title">{resolvedTrack.title}</div>
                 )}
-                {viewingProfile && rowKeyPrefix === "profile-track" && !editingProfileTrack && (
-                  <button
-                    type="button"
-                    className="profile-track-edit-trigger"
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      setProfileEditMessage("");
-                      setEditingProfileTrack({ id: String(resolvedTrack.id), title: resolvedTrack.title || "" });
-                    }}
-                  >Edit title</button>
-                )}
+                {viewingProfile &&
+                  rowKeyPrefix === "profile-track" &&
+                  !editingProfileTrack && (
+                    <button
+                      type="button"
+                      className="profile-track-edit-trigger"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        setProfileEditMessage("");
+                        setEditingProfileTrack({
+                          id: String(resolvedTrack.id),
+                          title: resolvedTrack.title || "",
+                        });
+                      }}
+                    >
+                      Edit title
+                    </button>
+                  )}
                 <div
                   className="track-row-artist"
                   onClick={(e) => {
@@ -4343,9 +4613,7 @@ export default function Home() {
       ),
     );
     scrollAppTo(
-      maxThumbTop > 0
-        ? (thumbTop / maxThumbTop) * metrics.maxScroll
-        : 0,
+      maxThumbTop > 0 ? (thumbTop / maxThumbTop) * metrics.maxScroll : 0,
     );
   };
   const handleScrollbarThumbPointerDown = (
@@ -4412,14 +4680,17 @@ export default function Home() {
     "--app-bg-previous": appBackgroundPrevious
       ? `url("${appBackgroundPrevious}")`
       : "none",
-    "--app-static-background": pageDominantColor,
+    "--app-static-background": selectedPlaylist ? pageDominantColor : "#000000",
   } as CSSProperties;
 
   return (
     <div
       className={`app-shell app-shell-reactive ${appBackgroundTransitioning ? "app-shell-transitioning" : ""} ${playerState.isPlaying ? "app-shell-playing" : ""}`}
-      data-ambient-paused={String(!appWindowActive && !animateAlbumArtWhenInactive)}
+      data-ambient-paused={String(
+        !appWindowActive && !animateAlbumArtWhenInactive,
+      )}
       data-ambient-animated={String(animateAlbumBackground)}
+      data-has-playlist={String(Boolean(selectedPlaylist))}
       style={appShellStyle}
       data-theme={appTheme}
     >
@@ -4428,9 +4699,11 @@ export default function Home() {
           ref={playlistBannerLayerRef}
           aria-hidden="true"
           className="playlist-banner-viewport"
-          style={{
-            "--playlist-banner-image": `url("${displayCover}")`,
-          } as CSSProperties}
+          style={
+            {
+              "--playlist-banner-image": `url("${displayCover}")`,
+            } as CSSProperties
+          }
         />
       )}
       <div
@@ -5056,9 +5329,26 @@ export default function Home() {
               }
             }}
           >
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-              <path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-              <path d="M10 21h4" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+            <svg
+              width="20"
+              height="20"
+              viewBox="0 0 24 24"
+              fill="none"
+              aria-hidden="true"
+            >
+              <path
+                d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+              <path
+                d="M10 21h4"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                strokeLinecap="round"
+              />
             </svg>
             {notifications.some((item) => !item.read) && (
               <span className="notification-center-badge">
@@ -5067,20 +5357,22 @@ export default function Home() {
             )}
           </button>
           {notificationsOpen && (
-            <section className="notification-center-panel" aria-label="Notifications">
+            <section
+              className="notification-center-panel"
+              aria-label="Notifications"
+            >
               <header className="notification-center-heading">
                 <strong>Notifications</strong>
                 {notifications.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setNotifications([])}
-                  >
+                  <button type="button" onClick={() => setNotifications([])}>
                     Clear
                   </button>
                 )}
               </header>
               {notifications.length === 0 ? (
-                <p className="notification-center-empty">You're all caught up.</p>
+                <p className="notification-center-empty">
+                  You're all caught up.
+                </p>
               ) : (
                 <div className="notification-center-list">
                   {notifications.map((item) => (
@@ -5306,11 +5598,13 @@ export default function Home() {
                         handleContextMenu(event, profileItem, "search");
                       }
                     }}
-                    style={{
-                      "--profile-banner-image": activeProfileBanner
-                        ? `url("${activeProfileBanner}")`
-                        : "linear-gradient(135deg, #667eea 0%, #764ba2 100%)",
-                    } as CSSProperties}
+                    style={
+                      {
+                        "--profile-banner-image": activeProfileBanner
+                          ? `url("${activeProfileBanner}")`
+                          : "linear-gradient(135deg, #667eea 0%, #764ba2 100%)",
+                      } as CSSProperties
+                    }
                   >
                     <div className="profile-header-left">
                       <img
@@ -5550,7 +5844,9 @@ export default function Home() {
                         <button
                           type="button"
                           className="playlist-header-artist"
-                          onClick={() => handleArtistClick(selectedPlaylist.user)}
+                          onClick={() =>
+                            handleArtistClick(selectedPlaylist.user)
+                          }
                         >
                           <img
                             src={
@@ -5561,7 +5857,9 @@ export default function Home() {
                             }
                             alt=""
                           />
-                          <span>{selectedPlaylist.user.username || "Unknown artist"}</span>
+                          <span>
+                            {selectedPlaylist.user.username || "Unknown artist"}
+                          </span>
                         </button>
                       )}
                       {selectedPlaylist && (
@@ -5571,7 +5869,9 @@ export default function Home() {
                             className="player-btn player-btn-play playlist-banner-control"
                             onClick={() => {
                               if (selectedPlaylistQueueActive) {
-                                window.dispatchEvent(new CustomEvent("player-toggle"));
+                                window.dispatchEvent(
+                                  new CustomEvent("player-toggle"),
+                                );
                               } else {
                                 playSelectedPlaylist(false);
                               }
@@ -5581,12 +5881,24 @@ export default function Home() {
                             title={selectedPlaylistIsPlaying ? "Pause" : "Play"}
                           >
                             {selectedPlaylistIsPlaying ? (
-                              <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                              <svg
+                                width="24"
+                                height="24"
+                                viewBox="0 0 24 24"
+                                fill="currentColor"
+                                aria-hidden="true"
+                              >
                                 <rect x="6" y="4" width="4" height="16" />
                                 <rect x="14" y="4" width="4" height="16" />
                               </svg>
                             ) : (
-                              <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                              <svg
+                                width="24"
+                                height="24"
+                                viewBox="0 0 24 24"
+                                fill="currentColor"
+                                aria-hidden="true"
+                              >
                                 <polygon points="5 3 19 12 5 21 5 3" />
                               </svg>
                             )}
@@ -5620,9 +5932,13 @@ export default function Home() {
                           <button
                             type="button"
                             className={`player-like ${
-                              likedPlaylists[Number(selectedPlaylist.id)] ? "liked" : ""
+                              likedPlaylists[Number(selectedPlaylist.id)]
+                                ? "liked"
+                                : ""
                             } playlist-banner-like playlist-banner-control`}
-                            onClick={() => togglePlaylistLike(Number(selectedPlaylist.id))}
+                            onClick={() =>
+                              togglePlaylistLike(Number(selectedPlaylist.id))
+                            }
                             aria-pressed={Boolean(
                               likedPlaylists[Number(selectedPlaylist.id)],
                             )}
@@ -6803,9 +7119,7 @@ export default function Home() {
               ? playerCurrentTime
               : 0
           }
-          isCurrentTrack={
-            Number(selectedTrack.id) === Number(currentTrack?.id)
-          }
+          isCurrentTrack={Number(selectedTrack.id) === Number(currentTrack?.id)}
           panelState={trackPanelState}
           onArtistClick={handleArtistClick}
           onPlayTrack={handleTrackPanelPlay}
@@ -6831,16 +7145,19 @@ export default function Home() {
             clearTrackPanelRestoreTimer();
             setTrackPanelRestoring(false);
             setTrackPanelState("minimizing");
-            scheduleTrackPanelState(() => {
-              setTrackPanelMinimized(true);
-              setTrackPanelMaximized(false);
-              setTrackPanelRestoring(false);
-              setTrackPanelState("minimized");
-            }, trackPanelMaximized
-              ? window.matchMedia("(prefers-reduced-motion: reduce)").matches
-                ? 0
-                : TRACK_PANEL_MAXIMIZED_MINIMIZE_MS
-              : TRACK_PANEL_ANIMATION_MS);
+            scheduleTrackPanelState(
+              () => {
+                setTrackPanelMinimized(true);
+                setTrackPanelMaximized(false);
+                setTrackPanelRestoring(false);
+                setTrackPanelState("minimized");
+              },
+              trackPanelMaximized
+                ? window.matchMedia("(prefers-reduced-motion: reduce)").matches
+                  ? 0
+                  : TRACK_PANEL_MAXIMIZED_MINIMIZE_MS
+                : TRACK_PANEL_ANIMATION_MS,
+            );
           }}
         />
       ) : null}
@@ -6850,7 +7167,7 @@ export default function Home() {
         onPlaybackTimeChange={setPlayerCurrentTime}
         animatePlayer={animatePlayer}
         onMobileTrackPageChange={setMobileTrackPageArtwork}
-        staticBackgroundColor={pageDominantColor}
+        staticBackgroundColor={selectedPlaylist ? pageDominantColor : "#000000"}
         onPrevious={handlePrevious}
         onNext={handleNext}
         onTrackEnd={() => {
@@ -6866,6 +7183,16 @@ export default function Home() {
         historyLoadingMore={historyLoadingMore}
         onRequestMoreHistory={loadMoreHistory}
         queueSource={queueSource}
+        playbackContextUrn={
+          queueSource === "playlist" && (selectedPlaylist?.urn || currentPlaylistId)
+            ? typeof selectedPlaylist?.urn === "string" &&
+              selectedPlaylist.urn.startsWith("soundcloud:")
+              ? selectedPlaylist.urn
+              : currentPlaylistId
+                ? `soundcloud:playlists:${currentPlaylistId}`
+                : null
+            : null
+        }
         onQueueSelect={handleTrackClick}
         isShuffle={isShuffle}
         onShuffleChange={setIsShuffle}

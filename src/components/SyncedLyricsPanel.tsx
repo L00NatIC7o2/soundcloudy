@@ -9,6 +9,7 @@ type LyricLine = {
 type Props = {
   track: any;
   currentTime: number;
+  trackDuration?: number;
   collapsible?: boolean;
   className?: string;
 };
@@ -70,6 +71,7 @@ function parseLyrics(value: unknown, format?: TrackLyrics["format"]): LyricLine[
 
 export default function SyncedLyricsPanel({
   currentTime,
+  trackDuration = 0,
   collapsible = true,
   className = "",
   track,
@@ -79,6 +81,19 @@ export default function SyncedLyricsPanel({
   const [lyricsError, setLyricsError] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const activeLineElement = useRef<HTMLParagraphElement | null>(null);
+  const fullDurationMs = Number(track?.full_duration);
+  const trackDurationMs = Number(track?.duration);
+  const resolvedDuration =
+    fullDurationMs > 0
+      ? fullDurationMs
+      : trackDuration > 0 &&
+          (trackDurationMs === 30000 ||
+            trackDurationMs <= 0 ||
+            Math.abs(trackDuration - trackDurationMs / 1000) > 5)
+        ? Math.round(trackDuration * 1000)
+        : trackDurationMs > 0
+          ? trackDurationMs
+          : 0;
   const trackKey = [
     track?.id ?? "",
     track?.title ?? "",
@@ -91,7 +106,7 @@ export default function SyncedLyricsPanel({
       track?.publisher_metadata?.release_title ??
       track?.album?.title ??
       "",
-    track?.duration ?? "",
+    resolvedDuration,
   ].join("|");
   const lines = useMemo(
     () => parseLyrics(lyrics?.lyrics, lyrics?.format),
@@ -118,7 +133,7 @@ export default function SyncedLyricsPanel({
     setLyrics(null);
     setLyricsError("");
     setIsLoading(true);
-    getTrackLyrics(track)
+    getTrackLyrics(track, trackDuration)
       .then((result) => {
         if (!cancelled) setLyrics(result);
       })

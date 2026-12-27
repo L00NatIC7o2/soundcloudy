@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, memo } from "react";
 import Toast from "./Toast";
+import { updatePlaylistTrackRequest } from "../lib/soundcloudMutations";
 
 const PLAYLIST_CACHE_TTL_MS = 60_000;
 let cachedPlaylists: Playlist[] | null = null;
@@ -129,15 +130,11 @@ const PlaylistMenu = memo(function PlaylistMenu({
 
     const attemptAdd = async (): Promise<void> => {
       try {
-        const response = await fetch("/api/add-to-playlist", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            playlistId,
-            trackId,
-          }),
-          credentials: "include",
-        });
+        const response = await updatePlaylistTrackRequest(
+          playlistId,
+          trackId,
+          "add",
+        );
 
         if (!response.ok) {
           if (response.status === 401) {
@@ -145,14 +142,8 @@ const PlaylistMenu = memo(function PlaylistMenu({
             setAddingTo(null);
             return;
           }
+          const errorBody = response.data || {};
           if (response.status === 403) {
-            const text = await response.text();
-            let errorBody: any = {};
-            try {
-              errorBody = JSON.parse(text);
-            } catch {
-              errorBody = { raw: text };
-            }
             const msg = errorBody.error || "Request rate limited by SoundCloud";
             if (msg.includes("Quota") && retryCount < maxRetries) {
               retryCount++;
@@ -168,22 +159,12 @@ const PlaylistMenu = memo(function PlaylistMenu({
             }
             throw new Error(msg);
           }
-          const text = await response.text();
-          let errorBody: any = {};
-          try {
-            errorBody = JSON.parse(text);
-          } catch {
-            errorBody = { raw: text };
-          }
           console.error("add-to-playlist failed", response.status, errorBody);
           const msg =
             errorBody.error ||
             errorBody.message ||
             errorBody.raw ||
-            (typeof errorBody === "object"
-              ? JSON.stringify(errorBody)
-              : errorBody) ||
-            response.statusText;
+            JSON.stringify(errorBody);
           throw new Error(msg || "Failed to add to playlist");
         }
 
@@ -236,25 +217,14 @@ const PlaylistMenu = memo(function PlaylistMenu({
     setRemovingFrom(playlistId);
 
     try {
-      const response = await fetch("/api/remove-from-playlist", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          playlistId,
-          trackId,
-        }),
-        credentials: "include",
-      });
+      const response = await updatePlaylistTrackRequest(
+        playlistId,
+        trackId,
+        "remove",
+      );
 
       if (!response.ok) {
-        const text = await response.text();
-        let errorBody: any = {};
-        try {
-          errorBody = JSON.parse(text);
-        } catch {
-          errorBody = { raw: text };
-        }
-        throw new Error(errorBody.error || "Failed to remove from playlist");
+        throw new Error(response.data.error || "Failed to remove from playlist");
       }
 
       // Show removal toast

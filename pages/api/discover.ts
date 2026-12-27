@@ -11,6 +11,8 @@ import {
 } from "../../apps/backend/src/server/cache/personalData";
 
 const DISCOVER_CACHE_TTL_MS = 15 * 60 * 1000;
+const isDebugEnabled = (flagName: string) =>
+  process.env.SOUNDCLOUDY_DEBUG_ALL === "1" || process.env[flagName] === "1";
 const getOAuthClientId = (token: string) => {
   const payload = token.split(".")[1];
   if (!payload) return null;
@@ -235,12 +237,14 @@ export default async function handler(
     });
   }
   const appLocale = "en";
-  console.info("SoundCloud Discover request config:", {
-    clientId,
-    appVersion,
-    appLocale,
-    credentialSource: "current_soundcloud_web_config",
-  });
+  if (isDebugEnabled("SOUNDCLOUDY_DEBUG_DISCOVER")) {
+    console.info("SoundCloud Discover request config:", {
+      clientId,
+      appVersion,
+      appLocale,
+      credentialSource: "current_soundcloud_web_config",
+    });
+  }
 
   // Fetch the same personalized selection rows the SoundCloud Discover page
   // displays, directly from v2. This keeps the user's auth in the API request

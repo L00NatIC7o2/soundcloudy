@@ -33,7 +33,7 @@ export default async function handler(
   }
 
   try {
-    console.log("🔍 Searching:", q, "using nextHref:", !!nextHref);
+    console.log("Ã°Å¸â€Â Searching:", q, "using nextHref:", !!nextHref);
 
     const isSuggest =
       suggest === "1" ||
@@ -58,7 +58,7 @@ export default async function handler(
     let playlists: any[] = [];
 
     if (nextHref && typeof nextHref === "string") {
-      console.log("📍 Following next_href pagination...");
+      console.log("Ã°Å¸â€œÂ Following next_href pagination...");
       const response = await axios.get(nextHref, {
         headers: {
           Authorization: `OAuth ${token}`,
@@ -71,9 +71,9 @@ export default async function handler(
         : response.data?.collection || [];
       responseNextHref = response.data?.next_href || null;
     } else {
-      console.log("🔍 Starting new search for:", q);
+      console.log("Ã°Å¸â€Â Starting new search for:", q);
 
-      const [trackResponse, userResponse, playlistResponse] = await Promise.all(
+      const [trackResult, userResult, playlistResult] = await Promise.allSettled(
         [
           axios.get("https://api.soundcloud.com/tracks", {
             headers: {
@@ -83,7 +83,7 @@ export default async function handler(
               q,
               limit: trackLimit,
               linked_partitioning: 1,
-              access: "playable",
+              access: "playable,preview,blocked",
             },
             timeout: 10000,
           }),
@@ -111,21 +111,68 @@ export default async function handler(
         ],
       );
 
-      collection = Array.isArray(trackResponse.data)
-        ? trackResponse.data
-        : trackResponse.data?.collection || [];
-      responseNextHref = trackResponse.data?.next_href || null;
+      const trackResponse =
+        trackResult.status === "fulfilled" ? trackResult.value : null;
+      const userResponse =
+        userResult.status === "fulfilled" ? userResult.value : null;
+      const playlistResponse =
+        playlistResult.status === "fulfilled" ? playlistResult.value : null;
 
-      const userCollection = Array.isArray(userResponse.data)
-        ? userResponse.data
-        : userResponse.data?.collection || [];
+      collection = trackResponse
+        ? Array.isArray(trackResponse.data)
+          ? trackResponse.data
+          : trackResponse.data?.collection || []
+        : [];
+      responseNextHref = trackResponse?.data?.next_href || null;
+
+      if (collection.length === 0 && trackResult.status === "rejected") {
+        try {
+          const fallbackClientId =
+            process.env.SOUNDCLOUD_V2_CLIENT_ID ||
+            process.env.SOUNDCLOUD_CLIENT_ID ||
+            "";
+          if (fallbackClientId) {
+            const v2Search = await axios.get(
+              "https://api-v2.soundcloud.com/search/tracks",
+              {
+                headers: {
+                  Authorization: `OAuth ${token}`,
+                  "X-Client-Id": fallbackClientId,
+                  Origin: "https://soundcloud.com",
+                  Referer: "https://soundcloud.com/",
+                },
+                params: {
+                  q,
+                  limit: trackLimit,
+                  client_id: fallbackClientId,
+                },
+                timeout: 10000,
+              },
+            );
+            collection = Array.isArray(v2Search.data?.collection)
+              ? v2Search.data.collection
+              : [];
+            responseNextHref = v2Search.data?.next_href || null;
+          }
+        } catch {
+          // Keep empty collection if v2 fallback also fails
+        }
+      }
+
+      const userCollection = userResponse
+        ? Array.isArray(userResponse.data)
+          ? userResponse.data
+          : userResponse.data?.collection || []
+        : [];
       artists = [...userCollection].sort(
         (a: any, b: any) => (b.followers_count || 0) - (a.followers_count || 0),
       );
 
-      const setCollection = Array.isArray(playlistResponse.data)
-        ? playlistResponse.data
-        : playlistResponse.data?.collection || [];
+      const setCollection = playlistResponse
+        ? Array.isArray(playlistResponse.data)
+          ? playlistResponse.data
+          : playlistResponse.data?.collection || []
+        : [];
       const sortedSets = [...setCollection].sort((a: any, b: any) => {
         const aScore =
           (a.likes_count || a.favoritings_count || 0) * 10 +
@@ -145,7 +192,7 @@ export default async function handler(
     }
 
     console.log(
-      "✅ Results:",
+      "Ã¢Å“â€¦ Results:",
       collection.length,
       "hasMore:",
       !!responseNextHref,

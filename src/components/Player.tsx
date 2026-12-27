@@ -17,6 +17,11 @@ import {
   formatSoundCloudHlsError,
   type SoundCloudStreamPayload,
 } from "../lib/drmHls";
+import {
+  checkLikesRequest,
+  recordPlayHistoryRequest,
+  toggleTrackLikeRequest,
+} from "../lib/soundcloudMutations";
 
 interface PlayerProps {
   currentTrack: any;
@@ -36,6 +41,7 @@ interface PlayerProps {
   historyLoadingMore?: boolean;
   onRequestMoreHistory?: () => void;
   queueSource?: "playlist" | "search" | "search-related";
+  playbackContextUrn?: string | null;
   onQueueSelect?: (
     track: any,
     source: "playlist" | "search" | "search-related",
@@ -128,6 +134,7 @@ const Player = memo(function Player({
   historyLoadingMore = false,
   onRequestMoreHistory,
   queueSource = "playlist",
+  playbackContextUrn = null,
   onQueueSelect,
   isShuffle = false,
   onShuffleChange,
@@ -563,55 +570,24 @@ const Player = memo(function Player({
   }, [syncRoomId, deviceId]);
 
   const [isPlaying, setIsPlaying] = useState(false);
-  const reportPlay = (trackId: string) => {
+  const reportPlay = (trackId: string, contextUrn?: string | null) => {
     if (
       soundCloudPlayReportsDisabledIndefinitely ||
       Date.now() < soundCloudPlayReportsDisabledUntil
-    ) return;
-
-    const reportPlayViaWeb = (window as any).electronAPI?.reportPlayViaWeb;
-    if (reportPlayViaWeb) {
-      void reportPlayViaWeb(trackId)
-        .then((result: any) => {
-          if (result?.success) return;
-          if (result?.status === 429) {
-            const reset = Number(result?.rateLimit?.reset);
-            if (Number.isFinite(reset) && reset > 0) {
-              soundCloudPlayReportsDisabledUntil =
-                Math.max(Date.now(), reset * 1000) + 3000;
-            } else {
-              const retryAfter = Number(result?.rateLimit?.retryAfter);
-              if (Number.isFinite(retryAfter) && retryAfter > 0) {
-                soundCloudPlayReportsDisabledUntil =
-                  Date.now() + retryAfter * 1000 + 3000;
-              } else {
-                soundCloudPlayReportsDisabledIndefinitely = true;
-              }
-            }
-          }
-          console.warn("SoundCloud play report was not accepted:", result);
-        })
-        .catch((error: unknown) => {
-          console.warn("Could not report playback to SoundCloud:", error);
-        });
+    ) {
       return;
     }
 
-    void fetch("/api/scrobble", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ trackId }),
-    })
-      .then(async (response) => {
-        if (response.status === 204) return;
-        const result = await response.json().catch(() => ({}));
-        if (response.status === 429) {
-          const reset = Number(result?.reset ?? result?.rateLimit?.reset);
+    void recordPlayHistoryRequest(trackId, contextUrn || undefined)
+      .then((result) => {
+        if (result?.success) return;
+        if (result?.status === 429) {
+          const reset = Number(result?.rateLimit?.reset);
           if (Number.isFinite(reset) && reset > 0) {
             soundCloudPlayReportsDisabledUntil =
               Math.max(Date.now(), reset * 1000) + 3000;
           } else {
-            const retryAfter = Number(response.headers.get("Retry-After"));
+            const retryAfter = Number(result?.rateLimit?.retryAfter);
             if (Number.isFinite(retryAfter) && retryAfter > 0) {
               soundCloudPlayReportsDisabledUntil =
                 Date.now() + retryAfter * 1000 + 3000;
@@ -620,11 +596,9 @@ const Player = memo(function Player({
             }
           }
         }
-        if (!response.ok || !result.success) {
-          console.warn("SoundCloud play report was not accepted:", result);
-        }
+        console.warn("SoundCloud play report was not accepted:", result);
       })
-      .catch((error) => {
+      .catch((error: unknown) => {
         console.warn("Could not report playback to SoundCloud:", error);
       });
   };
@@ -2127,9 +2101,9 @@ const Player = memo(function Player({
   const checkIfLiked = async (trackId: number | string) => {
     if (!trackId) return;
     try {
-      const response = await fetch(`/api/check-like?trackId=${trackId}`);
-      const data = await response.json();
-      setIsLiked(data.isLiked);
+      const data = await checkLikesRequest(trackId);
+      const value = data.likes?.[Number(trackId)];
+      setIsLiked(typeof value === "boolean" ? value : false);
     } catch (error) {
       console.error("Failed to check like status:", error);
       setIsLiked(false);
@@ -2222,26 +2196,34 @@ const Player = memo(function Player({
     emitLikeUpdate(currentTrack.id, nextLiked, currentTrack);
 
     try {
-      const response = await fetch("/api/like", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          trackId: currentTrack.id,
-          like: nextLiked,
-        }),
-      });
+      const response = await toggleTrackLikeRequest(currentTrack.id, nextLiked);
 
       if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(errorData.error || "Failed to update like");
+        throw new Error(response.data?.error || "Failed to update like");
       }
 
-      const confirmedResponse = await fetch(`/api/check-like?trackId=${currentTrack.id}`);
-      const confirmedData = await confirmedResponse.json();
-      const confirmedLiked = Boolean(confirmedData?.isLiked);
-      setIsLiked(confirmedLiked);
-      emitLikeUpdate(currentTrack.id, confirmedLiked, currentTrack);
-      emitLikedSongsToast(confirmedLiked, currentTrack);
+      // The mutation succeeded; update UI immediately (don't wait on /api/check-like).
+      setIsLiked(nextLiked);
+      emitLikeUpdate(currentTrack.id, nextLiked, currentTrack);
+      emitLikedSongsToast(nextLiked, currentTrack);
+
+      // Best-effort confirmation via Electron web session / no-store API fallback.
+      void (async () => {
+        try {
+          const confirmed = await checkLikesRequest(currentTrack.id);
+          const value = confirmed.likes?.[Number(currentTrack.id)];
+          if (
+            typeof value === "boolean" &&
+            !confirmed.forbidden &&
+            !confirmed.error
+          ) {
+            setIsLiked(value);
+            emitLikeUpdate(currentTrack.id, value, currentTrack);
+          }
+        } catch {
+          // Keep optimistic/success state.
+        }
+      })();
     } catch (error) {
       console.error("Like failed:", error);
       setIsLiked(!nextLiked);
@@ -2604,10 +2586,19 @@ const Player = memo(function Player({
           progress.position = position;
           progress.updatedAt = now;
 
-          if (advancedNaturally && lastScrobbledTrackIdRef.current !== trackId) {
+          // Record once per track playback session after real playback passes a short threshold.
+          if (
+            advancedNaturally &&
+            position >= 3 &&
+            lastScrobbledTrackIdRef.current !== trackId
+          ) {
             lastScrobbledTrackIdRef.current = trackId;
-            console.info("[SoundCloud] Reporting playback", { trackId });
-            reportPlay(trackId);
+            console.info("[SoundCloud] Reporting playback", {
+              trackId,
+              position,
+              contextUrn: playbackContextUrn || null,
+            });
+            reportPlay(trackId, playbackContextUrn);
           }
         }
       }
@@ -3581,6 +3572,7 @@ const Player = memo(function Player({
                 <SyncedLyricsPanel
                   track={currentTrack}
                   currentTime={currentTime}
+                  trackDuration={duration}
                   collapsible={false}
                   className="fullscreen-player-lyrics"
                 />
@@ -4065,6 +4057,7 @@ const Player = memo(function Player({
             <SyncedLyricsPanel
               track={currentTrack}
               currentTime={currentTime}
+              trackDuration={duration}
               className="player-sidebar-lyrics"
             />
             <section className="player-now-playing-artist-card">
@@ -4564,8 +4557,13 @@ const Player = memo(function Player({
 
               <section className="mobile-player-track-page-section">
                 <SyncedLyricsPanel
-                  track={currentTrack}
+                  track={
+                    mobileTrackDetails
+                      ? { ...currentTrack, ...mobileTrackDetails }
+                      : currentTrack
+                  }
                   currentTime={currentTime}
+                  trackDuration={duration}
                 />
               </section>
 

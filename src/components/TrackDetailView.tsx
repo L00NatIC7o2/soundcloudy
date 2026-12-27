@@ -294,7 +294,7 @@ export default function TrackDetailView({
 
             <section className="track-panel-section track-panel-section-lyrics">
               <SyncedLyricsPanel
-                track={track}
+                track={details ? { ...track, ...details } : track}
                 currentTime={isCurrentTrack ? currentTime : 0}
               />
             </section>

@@ -10,6 +10,7 @@ type TrackLyricsInput = {
   id?: number | string;
   title?: string;
   duration?: number;
+  full_duration?: number;
   user?: { username?: string };
   artist?: { username?: string } | string;
   publisher_metadata?: {
@@ -38,7 +39,10 @@ const cacheEntry = (key: string, entry: CacheEntry) => {
   lyricsCache.set(key, entry);
 };
 
-const getTrackDetails = (track: TrackLyricsInput) => {
+const getTrackDetails = (
+  track: TrackLyricsInput,
+  fallbackDurationSeconds = 0,
+) => {
   const artist =
     track.publisher_metadata?.artist ||
     (typeof track.artist === "string" ? track.artist : track.artist?.username) ||
@@ -49,22 +53,45 @@ const getTrackDetails = (track: TrackLyricsInput) => {
     track.publisher_metadata?.album_title ||
     track.publisher_metadata?.release_title ||
     track.album?.title ||
-    "";
-  const rawDuration = Number(track.duration);
-  const duration =
-    Number.isFinite(rawDuration) && rawDuration > 0
-      ? Math.round(rawDuration / 1000)
+    title;
+  const fullDurationMs = Number(track.full_duration);
+  const trackDurationMs = Number(track.duration);
+  const liveDurationSeconds =
+    Number.isFinite(fallbackDurationSeconds) && fallbackDurationSeconds > 0
+      ? Math.round(fallbackDurationSeconds)
       : 0;
+  const fullDurationSeconds =
+    Number.isFinite(fullDurationMs) && fullDurationMs > 0
+      ? Math.round(fullDurationMs / 1000)
+      : 0;
+  const trackDurationSeconds =
+    Number.isFinite(trackDurationMs) && trackDurationMs > 0
+      ? Math.round(trackDurationMs / 1000)
+      : 0;
+  // SoundCloud sets `duration` to 30000ms on snipped tracks; prefer `full_duration`
+  // or the live <audio> duration whenever available.
+  const duration =
+    fullDurationSeconds ||
+    (liveDurationSeconds > 0 &&
+    (trackDurationSeconds === 30 ||
+      trackDurationSeconds === 0 ||
+      Math.abs(liveDurationSeconds - trackDurationSeconds) > 5)
+      ? liveDurationSeconds
+      : trackDurationSeconds || liveDurationSeconds);
 
   return { title, artist: artist.trim(), album: album.trim(), duration };
 };
 
 export async function getTrackLyrics(
   track: TrackLyricsInput,
+  fallbackDurationSeconds = 0,
 ): Promise<TrackLyrics> {
-  const details = getTrackDetails(track);
-  if (!details.title || !details.artist) {
-    return { found: false, message: "Track title or artist is unavailable." };
+  const details = getTrackDetails(track, fallbackDurationSeconds);
+  if (!details.title || !details.artist || details.duration < 1) {
+    return {
+      found: false,
+      message: "Track title, artist, and duration are required for lyrics lookup.",
+    };
   }
 
   const key = JSON.stringify([
@@ -82,9 +109,9 @@ export async function getTrackLyrics(
   const params = new URLSearchParams({
     title: details.title,
     artist: details.artist,
+    album: details.album,
+    duration: String(details.duration),
   });
-  if (details.album) params.set("album", details.album);
-  if (details.duration > 0) params.set("duration", String(details.duration));
 
   const request = fetch(`/api/lyrics?${params.toString()}`)
     .then(async (response) => {
