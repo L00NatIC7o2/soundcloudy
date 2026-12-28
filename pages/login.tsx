@@ -6,6 +6,22 @@ export default function Login() {
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
   const [connecting, setConnecting] = useState(false);
+  const [showSplash, setShowSplash] = useState(false);
+  const [authenticated, setAuthenticated] = useState(false);
+
+  useEffect(() => {
+    try {
+      const seen = window.localStorage.getItem("archive_splash_seen");
+      if (!seen) {
+        setShowSplash(true);
+        window.localStorage.setItem("archive_splash_seen", "1");
+        const timer = window.setTimeout(() => setShowSplash(false), 3200);
+        return () => window.clearTimeout(timer);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
 
   const handleLogin = async () => {
     if (connecting) return;
@@ -63,7 +79,10 @@ export default function Login() {
           }
 
           await electronApi.closeSoundCloudLogin?.();
-          window.location.href = "/";
+          setAuthenticated(true);
+          window.setTimeout(() => {
+            window.location.href = "/";
+          }, 950);
           completed = true;
           break;
         }
@@ -90,40 +109,40 @@ export default function Login() {
   }, [router.query]);
 
   return (
-    <div
-      className="login-page"
-      style={{
-        display: "flex",
-        flexDirection: "column",
-        alignItems: "center",
-        justifyContent: "center",
-        minHeight: "100vh",
-      }}
-    >
-      {error && <div className="login-error">Error: {error}</div>}
-      <div
-        style={{
-          display: "flex",
-          flexDirection: "column",
-          alignItems: "center",
-        }}
-      >
-        <button className="login-button-glass" onClick={handleLogin}>
-          {connecting ? "Connecting..." : "Login"}
-        </button>
-        <div
-          style={{
-            marginTop: 16,
-            color: "#d14b7a",
-            fontWeight: 600,
-            fontSize: "1.1rem",
-            cursor: "pointer",
-            textDecoration: "underline",
-          }}
-          onClick={() => router.push("/girlfriend")}
-        >
-          hi
+    <div className="login-page">
+      {authenticated && (
+        <div className="login-auth-overlay" role="status" aria-live="polite">
+          <div className="login-auth-inner">
+            <span className="login-auth-label">AUTHENTICATED</span>
+            <div className="login-auth-bar">
+              <div className="login-auth-bar-fill" />
+            </div>
+            <span className="login-auth-sub">LOADING PLAYER</span>
+          </div>
         </div>
+      )}
+      {showSplash && (
+        <div
+          className="login-splash"
+          onClick={() => setShowSplash(false)}
+          role="presentation"
+        >
+          <div className="login-splash-inner">
+            <span className="login-splash-mark" aria-hidden="true" />
+            <span className="login-splash-label">INITIALIZING</span>
+          </div>
+        </div>
+      )}
+      <div className="login-card">
+        <h1 className="login-title">Sign In</h1>
+        {error && <div className="login-error">Error: {error}</div>}
+        <button
+          className="login-button-glass"
+          onClick={handleLogin}
+          disabled={connecting}
+        >
+          {connecting ? "Connecting..." : "Login with SoundCloud"}
+        </button>
       </div>
     </div>
   );

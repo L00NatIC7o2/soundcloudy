@@ -29,6 +29,7 @@ import {
 import dynamic from "next/dynamic";
 import GirlfriendLogin from "./girlfriend";
 import { ArchiveIcon } from "../src/components/ArchiveIcon";
+import { CheckIcon } from "@radix-ui/react-icons";
 
 const HomePage = dynamic(() => import("./homepage"), { ssr: false });
 
@@ -59,10 +60,9 @@ type AppNotification = {
 export default function Home() {
   const router = useRouter();
   const renderHeartIcon = (filled: boolean) => (
-    <img
-      src="https://img.icons8.com/parakeet-line/48/like.png"
-      alt=""
-      aria-hidden="true"
+    <ArchiveIcon
+      name={filled ? "heart-filled" : "heart"}
+      size={16}
       className={`player-like-icon${filled ? " liked" : ""}`}
     />
   );
@@ -491,6 +491,7 @@ export default function Home() {
   const [libraryPlaylists, setLibraryPlaylists] = useState<any[]>([]);
   const [libraryLoading, setLibraryLoading] = useState(false);
   const [sectionLoading, setSectionLoading] = useState(false);
+  const [discoverSettled, setDiscoverSettled] = useState(false);
   const [searchOffset, setSearchOffset] = useState<number>(0);
   const [searchHasMore, setSearchHasMore] = useState<boolean>(false);
   const [searchNextHref, setSearchNextHref] = useState<string | null>(null);
@@ -4496,15 +4497,20 @@ export default function Home() {
                     }}
                     aria-label="Add to playlist"
                   >
-                    <img
-                      src={
-                        hasVerifiedPlaylistMembership
-                          ? "https://img.icons8.com/parakeet-line/50/checked.png"
-                          : "https://img.icons8.com/parakeet-line/48/add.png"
-                      }
-                      alt="Add to playlist"
-                      className="player-add-playlist-icon"
-                    />
+                    {rowTrackPlaylistsMap[resolvedTrack.id]?.length > 0 ? (
+                        <CheckIcon
+                          width={15}
+                          height={15}
+                          aria-hidden="true"
+                          className="player-add-playlist-icon checked"
+                        />
+                      ) : (
+                        <ArchiveIcon
+                          name="add"
+                          size={15}
+                          className="player-add-playlist-icon"
+                        />
+                      )}
                   </button>
                   <PlaylistMenu
                     trackId={resolvedTrack.id}
@@ -4622,8 +4628,29 @@ export default function Home() {
     </div>
   );
 
-  if (authChecking) {
-    return <div style={{ padding: "20px", color: "white" }}>Loading...</div>;
+    useEffect(() => {
+    if (!isAuthenticated || authChecking) return;
+    const finish = () => setDiscoverSettled(true);
+    window.addEventListener("soundcloudy:discover-ready", finish, { once: true });
+    const fallback = window.setTimeout(finish, 6000);
+    return () => {
+      window.removeEventListener("soundcloudy:discover-ready", finish);
+      window.clearTimeout(fallback);
+    };
+  }, [isAuthenticated, authChecking]);
+
+  if (authChecking || (isAuthenticated && !discoverSettled)) {
+    return (
+      <div className="login-auth-overlay" role="status" aria-live="polite">
+        <div className="login-auth-inner">
+          <span className="login-auth-label">LOADING</span>
+          <div className="login-auth-bar">
+            <div className="login-auth-bar-fill" />
+          </div>
+          <span className="login-auth-sub">LOADING PLAYER</span>
+        </div>
+      </div>
+    );
   }
 
   if (!isAuthenticated) {
@@ -4824,72 +4851,38 @@ export default function Home() {
 
             <nav className="sidebar-nav">
               <button className="nav-item" onClick={openHomepage}>
-                <img
-                  src="https://img.icons8.com/parakeet-line/50/home.png"
-                  alt="Home"
-                  className="nav-icon-img"
-                  loading="lazy"
-                  decoding="async"
-                />
+                <ArchiveIcon name="home" size={24} className="nav-icon" />
                 {sidebarExpanded && <span className="nav-label">Home</span>}
               </button>
 
               <button className="nav-item" onClick={openProfileView}>
-                <img
-                  src="https://img.icons8.com/parakeet-line/48/person-male.png"
-                  alt="Profile"
-                  className="nav-icon-img"
-                  loading="lazy"
-                  decoding="async"
-                />
+                <ArchiveIcon name="profile" size={24} className="nav-icon" />
                 {sidebarExpanded && <span className="nav-label">Profile</span>}
               </button>
 
               <button className="nav-item" onClick={openLikesView}>
-                <img
-                  src="https://img.icons8.com/parakeet-line/48/like.png"
-                  alt="Liked Songs"
-                  className="nav-icon-img nav-icon-like"
-                />
+                <ArchiveIcon name="heart" size={24} className="nav-icon nav-icon-like" />
                 {sidebarExpanded && (
                   <span className="nav-label">Liked Songs</span>
                 )}
               </button>
 
               <button className="nav-item" onClick={openLibraryView}>
-                <img
-                  src="https://img.icons8.com/parakeet-line/48/book.png"
-                  alt="My Library"
-                  className="nav-icon-img"
-                  loading="lazy"
-                  decoding="async"
-                />
+                <ArchiveIcon name="library" size={24} className="nav-icon" />
                 {sidebarExpanded && (
                   <span className="nav-label">My Library</span>
                 )}
               </button>
 
               <button className="nav-item" onClick={openNewReleasesView}>
-                <img
-                  src="https://img.icons8.com/parakeet-line/48/calendar-1.png"
-                  alt="Newly Released"
-                  className="nav-icon-img"
-                  loading="lazy"
-                  decoding="async"
-                />
+                <ArchiveIcon name="calendar" size={24} className="nav-icon" />
                 {sidebarExpanded && (
                   <span className="nav-label">Newly Released</span>
                 )}
               </button>
 
               <button className="nav-item" onClick={openSettingsView}>
-                <img
-                  src="https://img.icons8.com/parakeet-line/48/settings.png"
-                  alt="Settings"
-                  className="nav-icon-img"
-                  loading="lazy"
-                  decoding="async"
-                />
+                <ArchiveIcon name="settings" size={24} className="nav-icon" />
                 {sidebarExpanded && <span className="nav-label">Settings</span>}
               </button>
             </nav>
@@ -5499,7 +5492,7 @@ export default function Home() {
           viewingProfile ||
           viewingArtist ||
           viewingLibrary ? (
-          <div className="playlist-view">
+          <div className="playlist-view" key={`view-${selectedPlaylist?.id || (viewingLikes ? "likes" : viewingLibrary ? "library" : viewingProfile ? "profile" : selectedArtist?.id || "main")}`}>
             {sectionLoading ? (
               <div className="playlist-loading">Loading...</div>
             ) : (
@@ -5830,11 +5823,20 @@ export default function Home() {
                               rel="noopener noreferrer"
                               className="profile-link"
                             >
-                              <img
-                                src="https://img.icons8.com/ios-glyphs/30/ffffff/link.png"
-                                alt="Website"
+                              <svg
+                                width="14"
+                                height="14"
+                                viewBox="0 0 24 24"
+                                fill="none"
+                                stroke="currentColor"
+                                strokeWidth="1.6"
+                                strokeLinecap="square"
+                                aria-hidden="true"
                                 className="profile-link-icon"
-                              />
+                              >
+                                <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
+                                <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
+                              </svg>
                               <span>
                                 {viewingProfile
                                   ? userProfile?.website_title || "Website"
@@ -5908,26 +5910,9 @@ export default function Home() {
                             title={selectedPlaylistIsPlaying ? "Pause" : "Play"}
                           >
                             {selectedPlaylistIsPlaying ? (
-                              <svg
-                                width="24"
-                                height="24"
-                                viewBox="0 0 24 24"
-                                fill="currentColor"
-                                aria-hidden="true"
-                              >
-                                <rect x="6" y="4" width="4" height="16" />
-                                <rect x="14" y="4" width="4" height="16" />
-                              </svg>
+                              <ArchiveIcon name="pause" size={18} className="player-play-icon" />
                             ) : (
-                              <svg
-                                width="24"
-                                height="24"
-                                viewBox="0 0 24 24"
-                                fill="currentColor"
-                                aria-hidden="true"
-                              >
-                                <polygon points="5 3 19 12 5 21 5 3" />
-                              </svg>
+                              <ArchiveIcon name="play" size={18} className="player-play-icon" />
                             )}
                           </button>
                           <button
@@ -5940,21 +5925,7 @@ export default function Home() {
                             aria-label={`Shuffle ${displayTitle}`}
                             title="Shuffle"
                           >
-                            <svg
-                              width="20"
-                              height="20"
-                              viewBox="0 0 24 24"
-                              fill="none"
-                              stroke="currentColor"
-                              strokeWidth="2"
-                              aria-hidden="true"
-                            >
-                              <polyline points="16 3 21 3 21 8" />
-                              <line x1="4" y1="20" x2="21" y2="3" />
-                              <polyline points="21 16 21 21 16 21" />
-                              <line x1="15" y1="15" x2="21" y2="21" />
-                              <line x1="4" y1="4" x2="9" y2="9" />
-                            </svg>
+                            <ArchiveIcon name="shuffle" size={16} className="player-shuffle-icon" />
                           </button>
                           <button
                             type="button"
@@ -5980,11 +5951,7 @@ export default function Home() {
                                 : "Like playlist"
                             }
                           >
-                            <img
-                              src="https://img.icons8.com/parakeet-line/48/like.png"
-                              alt=""
-                              className="player-like-icon"
-                            />
+                            {renderHeartIcon(Boolean(likedPlaylists[Number(selectedPlaylist.id)]))}
                           </button>
                         </div>
                       )}

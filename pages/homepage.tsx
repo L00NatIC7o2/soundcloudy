@@ -30,6 +30,32 @@ type DiscoverSection = {
 const DISCOVER_CLIENT_TTL_MS = 5 * 60 * 1000;
 const DISCOVER_EMPTY_TTL_MS = 20 * 1000;
 const discoverClientCache = new Map<string, { sections: DiscoverSection[]; expiresAt: number }>();
+const DISCOVER_STORAGE_PREFIX = "archive_discover_cache_v1:";
+
+const readStoredDiscover = (userKey: string): DiscoverSection[] | null => {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.localStorage.getItem(DISCOVER_STORAGE_PREFIX + userKey);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed?.sections) || !parsed.sections.length) return null;
+    return parsed.sections;
+  } catch {
+    return null;
+  }
+};
+
+const writeStoredDiscover = (userKey: string, sections: DiscoverSection[]) => {
+  if (typeof window === "undefined" || !sections.length) return;
+  try {
+    window.localStorage.setItem(
+      DISCOVER_STORAGE_PREFIX + userKey,
+      JSON.stringify({ sections, savedAt: Date.now() }),
+    );
+  } catch {
+    // ignore quota errors
+  }
+};
 const discoverRequests = new Map<string, Promise<DiscoverSection[]>>();
 
 const normalizeItem = (item: any): SectionItem | null => {
@@ -203,6 +229,7 @@ const getDiscoverSections = (userKey: string) => {
         sections,
         expiresAt: Date.now() + (sections.length ? DISCOVER_CLIENT_TTL_MS : DISCOVER_EMPTY_TTL_MS),
       });
+      writeStoredDiscover(userKey, sections);
       while (discoverClientCache.size > 8) {
         const oldestKey = discoverClientCache.keys().next().value;
         if (oldestKey === undefined) break;
