@@ -226,10 +226,17 @@ export default async function handler(
 
   const sections: any[] = [];
   const issues: Array<{ source: string; status: number | null; message: string }> = [];
-  const clientId = getOAuthClientId(token);
+  const clientId =
+    getOAuthClientId(token) ||
+    webCredentials?.clientId ||
+    process.env.SOUNDCLOUD_V2_CLIENT_ID ||
+    process.env.SOUNDCLOUD_CLIENT_ID ||
+    null;
   const appVersion =
-    webCredentials?.appVersion || process.env.SOUNDCLOUD_APP_VERSION || null;
-  if (!clientId || !appVersion) {
+    webCredentials?.appVersion ||
+    process.env.SOUNDCLOUD_APP_VERSION ||
+    "1735000000";
+  if (!clientId) {
     return res.status(503).json({
       error:
         "Current SoundCloud Discover client credentials are unavailable for this request.",
