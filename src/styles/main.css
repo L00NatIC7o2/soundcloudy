@@ -1550,45 +1550,31 @@ body.electron .main-area {
 }
 
 .playlist-track-list {
-  gap: 6px;
-}
-
-.playlist-track-list .track-row:nth-child(odd) {
-  box-sizing: border-box;
-  padding: 6px;
-  border: 1px solid rgba(255, 255, 255, 0.075);
-  border-radius: 12px;
-  box-shadow: 0 5px 16px rgba(0, 0, 0, 0.12);
-  background: linear-gradient(
-    105deg,
-    rgba(255, 255, 255, 0.035),
-    rgba(255, 255, 255, 0.015)
-  );
-}
-
-.playlist-track-list .track-row:nth-child(even) {
-  border: 1px solid transparent;
-  border-radius: 0;
-  box-shadow: none;
-  padding: 6px;
+  gap: 0;
   background: transparent;
 }
 
-.playlist-track-list .track-row:hover {
-  border-color: rgba(255, 255, 255, 0.14);
-  border-radius: 12px;
-  background: linear-gradient(
-    105deg,
-    rgba(255, 255, 255, 0.14),
-    rgba(255, 255, 255, 0.09)
-  );
-}
-
-.playlist-track-list .track-row:nth-child(even):hover {
-  border-color: transparent;
+.playlist-track-list .track-row,
+.playlist-track-list .track-row:nth-child(odd),
+.playlist-track-list .track-row:nth-child(even) {
+  box-sizing: border-box;
+  padding: 6px 0;
+  border: none;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
   border-radius: 0;
   box-shadow: none;
-  background: rgba(255, 255, 255, 0.07);
+  background: transparent;
+  backdrop-filter: none;
+}
+
+.playlist-track-list .track-row:hover,
+.playlist-track-list .track-row:nth-child(odd):hover,
+.playlist-track-list .track-row:nth-child(even):hover {
+  border: none;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 2px;
+  box-shadow: none;
+  background: rgba(255, 255, 255, 0.05);
 }
 
 .playlist-track-search {
@@ -9457,4 +9443,47 @@ body:has(.login-page) {
   background: transparent !important;
   border: none !important;
   box-shadow: none !important;
+}
+
+/* === Fix Player Bar Black Square Corners === */
+.player-bar,
+.player-bar-inner {
+  background: transparent !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+}
+/* === Archivewear Open Tracklist (Cover Blur Bleed) === */
+.playlist-view,
+.playlist-view-content,
+.playlist-track-list,
+.playlist-header-sticky:not(.track-panel-header) {
+  background: transparent !important;
+}
+
+.track-row,
+.playlist-track-list .track-row,
+.playlist-track-list .track-row:nth-child(odd),
+.playlist-track-list .track-row:nth-child(even),
+.track-row > * {
+  background: transparent !important;
+  background-color: transparent !important;
+  backdrop-filter: none !important;
+  box-shadow: none !important;
+  border-top: none !important;
+  border-left: none !important;
+  border-right: none !important;
+  border-radius: 0 !important;
+}
+
+.playlist-track-list .track-row,
+.playlist-track-list .track-row:nth-child(odd),
+.playlist-track-list .track-row:nth-child(even) {
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08) !important;
+}
+
+.playlist-track-list .track-row:hover,
+.playlist-track-list .track-row:nth-child(odd):hover,
+.playlist-track-list .track-row:nth-child(even):hover {
+  background: rgba(255, 255, 255, 0.05) !important;
+  border-bottom-color: rgba(255, 255, 255, 0.16) !important;
 }
