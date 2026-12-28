@@ -1,7 +1,7 @@
 {
   "type": "module",
   "name": "soundcloudy",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "description": "A SoundCloud music player",
   "author": "Soundcloudy",
   "main": "apps/desktop/electron/main.cjs",
