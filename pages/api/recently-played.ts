@@ -180,15 +180,21 @@ const getBaseUrl = (req: NextApiRequest) => {
 
 const fetchTrackPlayHistory = async (req: NextApiRequest, limit: number) => {
   const baseUrl = getBaseUrl(req);
+  const scrapeParam =
+    process.env.ENABLE_HISTORY_SCRAPE === "true" ? "&scrape=1" : "";
   const response = await axios.get(
-    `${baseUrl}/api/listening-history?limit=${limit}&cache=1&scrape=1`,
+    `${baseUrl}/api/listening-history?limit=${limit}&cache=1${scrapeParam}`,
     {
       headers: {
         Cookie: req.headers.cookie || "",
       },
       timeout: 20000,
+      validateStatus: (status) => (status >= 200 && status < 300) || status === 403,
     },
   );
+  if (response.status === 403) {
+    return { items: [], nextHref: null };
+  }
 
   return {
     items: Array.isArray(response.data?.items)
