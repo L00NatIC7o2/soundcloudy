@@ -1,4 +1,4 @@
-﻿import { useEffect, useState, type MouseEvent } from "react";
+import { useEffect, useState, type MouseEvent } from "react";
 
 type SectionItem = {
   id?: number | string;
@@ -6,9 +6,13 @@ type SectionItem = {
   title?: string;
   username?: string;
   artwork_url?: string;
+  calculated_artwork_url?: string;
   avatar_url?: string;
   permalink_url?: string;
-  tracks?: Array<{ artwork_url?: string }>;
+  tracks?: Array<{ artwork_url?: string; user?: { avatar_url?: string }; track?: any; origin?: any }>;
+  items?: { collection?: any[] };
+  visuals?: { visuals?: Array<{ visual_url?: string }>; visual_url?: string };
+  picture_url?: string;
   user?: {
     username?: string;
     avatar_url?: string;
@@ -212,7 +216,6 @@ const getDiscoverSections = (userKey: string) => {
   discoverRequests.set(userKey, request);
   return request;
 };
-
 export default function HomePage({
   userId,
   onTrackClick,
@@ -267,22 +270,15 @@ export default function HomePage({
   const [discoverError, setDiscoverError] = useState("");
   const [retryCount, setRetryCount] = useState(0);
 
-  const getTrackArtwork = (item: SectionItem) => {
-    const artworkUrl = item.artwork_url;
-    const firstTrackArtwork = Array.isArray(item.tracks)
-      ? item.tracks[0]?.artwork_url
-      : null;
-    const avatarUrl = item.user?.avatar_url || item.avatar_url;
-    if (artworkUrl) {
-      return artworkUrl.replace("-large", "-t500x500");
-    }
-    if (firstTrackArtwork) {
-      return firstTrackArtwork.replace("-large", "-t500x500");
-    }
-    if (avatarUrl) {
-      return avatarUrl.replace("-large", "-t500x500");
-    }
-    return "/placeholder.png";
+  const isDefaultSoundCloudArtwork = (url?: string | null) => {
+    if (!url) return false;
+    return /\/images\/(default_avatar|fb_placeholder|default_avatar_large|default_avatar_small)\./i.test(String(url)) ||
+      /avatars-0{4,}/i.test(String(url));
+  };
+
+  const normalizeArtwork = (url?: string | null) => {
+    if (!url || isDefaultSoundCloudArtwork(url)) return null;
+    return String(url).replace("-large", "-t500x500");
   };
 
   const getFirstPlaylistTrackArtwork = (item: SectionItem) => {
@@ -290,30 +286,77 @@ export default function HomePage({
       ? item.tracks
       : Array.isArray((item.tracks as any)?.collection)
         ? (item.tracks as any).collection
-        : Array.isArray(item.items?.collection)
-          ? item.items.collection
+        : Array.isArray((item as any).items?.collection)
+          ? (item as any).items.collection
           : [];
-    const firstTrack = tracks[0]?.track || tracks[0]?.origin || tracks[0];
-    const artworkUrl = firstTrack?.artwork_url || firstTrack?.user?.avatar_url;
-    return artworkUrl ? artworkUrl.replace("-large", "-t500x500") : null;
+    for (const entry of tracks) {
+      const candidate = entry?.track || entry?.origin || entry?.item || entry;
+      const url =
+        candidate?.artwork_url ||
+        candidate?.calculated_artwork_url ||
+        candidate?.user?.avatar_url ||
+        candidate?.track?.artwork_url ||
+        candidate?.track?.user?.avatar_url;
+      const normalized = normalizeArtwork(url);
+      if (normalized) return normalized;
+    }
+    return null;
+  };
+
+  const getTrackArtwork = (item: SectionItem) => {
+    const artworkUrl = item.artwork_url || item.calculated_artwork_url;
+    const visualsUrl =
+      item?.visuals?.visuals?.[0]?.visual_url ||
+      item?.visuals?.visual_url ||
+      item?.picture_url;
+    const trackArtwork = getFirstPlaylistTrackArtwork(item);
+    const avatarUrl = item.user?.avatar_url || item.avatar_url;
+    return (
+      normalizeArtwork(artworkUrl) ||
+      normalizeArtwork(trackArtwork) ||
+      normalizeArtwork(visualsUrl) ||
+      normalizeArtwork(avatarUrl) ||
+      "/placeholder.png"
+    );
   };
 
   const getCardCover = (item: SectionItem, sectionTitle: string) => {
     if (!item) return "/placeholder.png";
     if (item.kind === "user" || item.kind === "artist") {
       const avatarUrl = item.avatar_url || item.user?.avatar_url || item.artwork_url;
-      return avatarUrl
-        ? avatarUrl.replace("-large", "-t500x500")
-        : "/placeholder.png";
+      return normalizeArtwork(avatarUrl) || "/placeholder.png";
     }
-    const useFirstTrackArtwork =
-      /^(more of what you like|trending by genre)\b/i.test(sectionTitle) &&
-      ["playlist", "playlist-like", "system-playlist"].includes(item.kind || "");
-    if (useFirstTrackArtwork) {
-      const firstTrackArtwork = getFirstPlaylistTrackArtwork(item);
-      if (firstTrackArtwork) return firstTrackArtwork;
+    const artworkUrl = item.artwork_url || item.calculated_artwork_url;
+    const visualsUrl =
+      item?.visuals?.visuals?.[0]?.visual_url ||
+      item?.visuals?.visual_url ||
+      item?.picture_url;
+    const firstTrackArtwork = getFirstPlaylistTrackArtwork(item);
+    const avatarUrl = item.user?.avatar_url || item.avatar_url;
+    const isPlaylistLike = ["playlist", "playlist-like", "system-playlist"].includes(item.kind || "");
+    const preferTrackArtwork =
+      isPlaylistLike && /^(more of what you like|trending by genre)\b/i.test(sectionTitle);
+
+    // Related/recommended playlist cards can expose a generic SoundCloud logo as
+    // artwork_url while real track art is nested. Prefer real track art for those
+    // cards and ignore default SC placeholder assets.
+    if (preferTrackArtwork) {
+      return (
+        normalizeArtwork(firstTrackArtwork) ||
+        normalizeArtwork(artworkUrl) ||
+        normalizeArtwork(visualsUrl) ||
+        normalizeArtwork(avatarUrl) ||
+        "/placeholder.png"
+      );
     }
-    return getTrackArtwork(item);
+
+    return (
+      normalizeArtwork(artworkUrl) ||
+      normalizeArtwork(firstTrackArtwork) ||
+      normalizeArtwork(visualsUrl) ||
+      normalizeArtwork(avatarUrl) ||
+      "/placeholder.png"
+    );
   };
 
   const getCardCoverStyle = (item: SectionItem, sectionTitle: string) => ({
@@ -357,6 +400,7 @@ export default function HomePage({
       cancelled = true;
     };
   }, [retryCount, userId]);
+
 
   const handleItemClick = (item: SectionItem, trackList: SectionItem[]) => {
     if (item.kind === "track") {

@@ -50,6 +50,21 @@ const fetchRelatedTracks = async (
   return response.data.collection || response.data || [];
 };
 
+const resolveRelatedArtwork = (tracks: any[]): string | null => {
+  if (!Array.isArray(tracks)) return null;
+  const candidate = tracks
+    .map(
+      (t: any) =>
+        t?.artwork_url ||
+        t?.track?.artwork_url ||
+        t?.user?.avatar_url ||
+        t?.track?.user?.avatar_url,
+    )
+    .find(Boolean);
+  if (!candidate || typeof candidate !== "string") return null;
+  return candidate.replace("-large", "-t500x500");
+};
+
 export default async function handler(
   req: NextApiRequest,
   res: NextApiResponse,
@@ -76,7 +91,7 @@ export default async function handler(
       let activeAuth = auth;
 
       for (const t of recentTracks) {
-        try {
+try {
           const tracks = await fetchRelatedTracks(t.id, activeAuth, 10);
           for (const track of tracks) {
             if (!seenTrackIds.has(track.id)) {
@@ -131,7 +146,7 @@ export default async function handler(
 
   try {
     const tracks = await fetchRelatedTracks(resolvedTrackId, auth, 20);
-    res.json({ tracks });
+    res.json({ tracks, artwork_url: resolveRelatedArtwork(tracks) });
   } catch (error: any) {
     if ([401, 403].includes(error.response?.status)) {
       try {
@@ -144,7 +159,7 @@ export default async function handler(
             refreshedAuth,
             20,
           );
-          return res.json({ tracks });
+          return res.json({ tracks, artwork_url: resolveRelatedArtwork(tracks) });
         }
       } catch (refreshError: any) {
         console.error(

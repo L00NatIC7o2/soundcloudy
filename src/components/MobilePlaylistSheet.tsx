@@ -97,10 +97,12 @@ const MobilePlaylistSheet = memo(function MobilePlaylistSheet({
     if (playlist.artwork_url) {
       return playlist.artwork_url.replace("-large", "-t500x500");
     }
-    if (playlist.tracks && playlist.tracks.length > 0) {
-      const firstTrackArtwork = playlist.tracks[0]?.artwork_url;
-      if (firstTrackArtwork) {
-        return firstTrackArtwork.replace("-large", "-t500x500");
+    if (Array.isArray(playlist.tracks) && playlist.tracks.length > 0) {
+      const trackArtwork = playlist.tracks
+        .map((track: any) => track?.artwork_url || track?.track?.artwork_url || track?.user?.avatar_url)
+        .find(Boolean);
+      if (trackArtwork) {
+        return String(trackArtwork).replace("-large", "-t500x500");
       }
     }
     return "/placeholder.png";
