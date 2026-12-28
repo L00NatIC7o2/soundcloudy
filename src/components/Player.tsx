@@ -1,3 +1,4 @@
+import { ArchiveIcon } from "./ArchiveIcon";
 import { useEffect, useLayoutEffect, useRef, useState, memo, type CSSProperties, type MouseEvent as ReactMouseEvent, type SyntheticEvent } from "react";
 import { createPortal } from "react-dom";
 import { io, Socket } from "socket.io-client";
@@ -1622,6 +1623,87 @@ const Player = memo(function Player({
   }, [isPlaying]);
 
   useEffect(() => {
+  const syncFocusState = () => {
+    const isFocused = document.hasFocus() && document.visibilityState === "visible";
+    document.documentElement.classList.toggle("window-unfocused", !isFocused);
+  };
+  syncFocusState();
+  window.addEventListener("focus", syncFocusState);
+  window.addEventListener("blur", syncFocusState);
+  document.addEventListener("visibilitychange", syncFocusState);
+  return () => {
+    window.removeEventListener("focus", syncFocusState);
+    window.removeEventListener("blur", syncFocusState);
+    document.removeEventListener("visibilitychange", syncFocusState);
+  };
+}, []);
+
+  useEffect(() => {
+    let activeController: AbortController | null = null;
+
+    const fetchJson = async (url: string, init?: RequestInit, signal?: AbortSignal) => {
+      try {
+        const res = await fetch(url, { ...init, signal });
+        return res.ok ? await res.json() : null;
+      } catch {
+        return null;
+      }
+    };
+
+    const handlePlayUrl = async (event: Event) => {
+      const { url, autoplay } = (event as CustomEvent<{ url?: string; autoplay?: boolean }>).detail || {};
+      const rawUrl = url?.trim();
+      if (!rawUrl) return;
+
+      activeController?.abort();
+      const controller = new AbortController();
+      activeController = controller;
+
+      const shouldPlay = autoplay !== false;
+      const expanded = await fetchJson(
+        `/api/resolve-url?url=${encodeURIComponent(rawUrl)}`,
+        undefined,
+        controller.signal,
+      );
+      const resolvedUrl = typeof expanded?.url === "string" && expanded.url ? expanded.url : rawUrl;
+
+      const resolved = await fetchJson(
+        "/api/resolve-tracks",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ urls: [resolvedUrl], limit: 1 }),
+        },
+        controller.signal,
+      );
+
+      let track = Array.isArray(resolved?.tracks) ? resolved.tracks[0] : null;
+
+      if (!track) {
+        const searched = await fetchJson(
+          `/api/search?q=${encodeURIComponent(resolvedUrl)}&offset=0&limit=1`,
+          undefined,
+          controller.signal,
+        );
+        track = Array.isArray(searched?.collection) ? searched.collection[0] : null;
+      }
+
+      if (controller.signal.aborted || !track) return;
+
+      window.dispatchEvent(
+        new CustomEvent("remote-load-track", {
+          detail: { track, position: 0, shouldPlay },
+        }),
+      );
+    };
+
+    window.addEventListener("soundcloudy:play-url", handlePlayUrl as EventListener);
+    return () => {
+      activeController?.abort();
+      window.removeEventListener("soundcloudy:play-url", handlePlayUrl as EventListener);
+    };
+  }, []);
+useEffect(() => {
     let cancelled = false;
 
     const loadTrack = async () => {
@@ -3110,11 +3192,7 @@ const Player = memo(function Player({
                   onClick={toggleLike}
                   title={isLiked ? "Unlike" : "Like"}
                 >
-                  <img
-                    src="https://img.icons8.com/parakeet-line/48/like.png"
-                    alt={isLiked ? "Unlike" : "Like"}
-                    className="player-like-icon"
-                  />
+                  {isLiked ? <ArchiveIcon name="heart-filled" size={16} /> : <ArchiveIcon name="heart" size={16} />}
                 </button>
                 <button
                   className={`player-add-playlist ${isInAnyPlaylist ? "in-playlist" : ""}`}
@@ -3149,11 +3227,7 @@ const Player = memo(function Player({
                   aria-haspopup="menu"
                   aria-expanded={isDeviceMenuOpen}
                 >
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <rect x="3" y="5" width="13" height="10" rx="2" />
-                    <path d="M8 19h12a1 1 0 0 0 1-1v-7" />
-                    <path d="M8 19l-2 2" />
-                  </svg>
+                  <ArchiveIcon name="device" size={15} />
                 </button>
                 <button
                   type="button"
@@ -3165,19 +3239,7 @@ const Player = memo(function Player({
                   title="Queue"
                   aria-label="Open queue"
                 >
-                  <svg
-                    width="18"
-                    height="18"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                    strokeLinecap="round"
-                  >
-                    <line x1="4" y1="6" x2="20" y2="6" />
-                    <line x1="4" y1="12" x2="20" y2="12" />
-                    <line x1="4" y1="18" x2="14" y2="18" />
-                  </svg>
+                  <ArchiveIcon name="queue" size={16} />
                 </button>
               </div>
             </div>
@@ -3252,42 +3314,14 @@ const Player = memo(function Player({
                 title={isShuffle ? "Shuffle Off" : "Shuffle On"}
                 aria-label={isShuffle ? "Shuffle Off" : "Shuffle On"}
               >
-                <svg
-                  width="20"
-                  height="20"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                >
-                  <polyline points="16 3 21 3 21 8"></polyline>
-                  <line x1="4" y1="20" x2="21" y2="3"></line>
-                  <polyline points="21 16 21 21 16 21"></polyline>
-                  <line x1="15" y1="15" x2="21" y2="21"></line>
-                  <line x1="4" y1="4" x2="9" y2="9"></line>
-                </svg>
+                <ArchiveIcon name="shuffle" size={17} />
               </button>
               <button
                 className="player-btn"
                 onClick={handlePrevious}
                 title="Previous"
               >
-                <svg
-                  width="24"
-                  height="24"
-                  viewBox="0 0 24 24"
-                  fill="currentColor"
-                >
-                  <line
-                    x1="5"
-                    y1="4"
-                    x2="5"
-                    y2="20"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                  />
-                  <polygon points="19 3 19 21 5 12 19 3" />
-                </svg>
+                <ArchiveIcon name="rewind" size={18} />
               </button>
               <button
                 className="player-btn player-btn-play"
@@ -3305,46 +3339,10 @@ const Player = memo(function Player({
                     <circle className="player-loading-spinner-track" cx="12" cy="12" r="9" />
                     <path className="player-loading-spinner-head" d="M21 12a9 9 0 0 0-9-9" />
                   </svg>
-                ) : isPlaying ? (
-                  <svg
-                    width="24"
-                    height="24"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                  >
-                    <rect x="6" y="4" width="4" height="16" />
-                    <rect x="14" y="4" width="4" height="16" />
-                  </svg>
-                ) : (
-                  <svg
-                    width="24"
-                    height="24"
-                    viewBox="0 0 24 24"
-                    fill="currentColor"
-                  >
-                    <polygon points="5 3 19 12 5 21 5 3" />
-                  </svg>
-                )}
+                ) : isPlaying ? <ArchiveIcon name="pause" size={20} /> : <ArchiveIcon name="play" size={20} />}
               </button>
               <button className="player-btn" onClick={handleNext} title="Next">
-                <svg
-                  width="24"
-                  height="24"
-                  viewBox="0 0 24 24"
-                  fill="currentColor"
-                >
-                  <polygon points="5 3 5 21 19 12 5 3" />
-                  <line
-                    x1="19"
-                    y1="4"
-                    x2="19"
-                    y2="20"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                  />
-                </svg>
+                <ArchiveIcon name="ffwd" size={18} />
               </button>
               <button
                 type="button"
@@ -3362,21 +3360,7 @@ const Player = memo(function Player({
                     : "Repeat Off"
                 }
               >
-                <svg
-                  width="20"
-                  height="20"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                >
-                  <path d="m17 2 4 4-4 4" />
-                  <path d="M3 11V9a3 3 0 0 1 3-3h15" />
-                  <path d="m7 22-4-4 4-4" />
-                  <path d="M21 13v2a3 3 0 0 1-3 3H3" />
-                </svg>
+                <ArchiveIcon name="repeat" size={17} />
                 {repeatMode ? (
                   <span className="player-repeat-count">{repeatMode}</span>
                 ) : null}
@@ -3432,28 +3416,13 @@ const Player = memo(function Player({
                 aria-label={isMuted || volume === 0 ? "Unmute" : "Mute"}
               >
                 {isMuted || volume === 0 ? (
-                  <svg className="player-volume-icon player-volume-icon-svg" viewBox="0 0 24 24" aria-hidden="true">
-                    <path d="M4 10v4h4l5 4V6l-5 4H4Z" />
-                    <path d="m16 9 5 6m0-6-5 6" />
-                  </svg>
+                  <span className="player-volume-readout">{isMuted || volume === 0 ? "MUTE" : `VOL ${Math.round(volume * 100)}`}</span>
                 ) : volume < 0.33 ? (
-                  <img
-                    src="https://img.icons8.com/parakeet-line/48/low-volume.png"
-                    alt="Low volume"
-                    className="player-volume-icon"
-                  />
+                  <span className="player-volume-readout">{isMuted || volume === 0 ? "MUTE" : `VOL ${Math.round(volume * 100)}`}</span>
                 ) : volume < 0.66 ? (
-                  <img
-                    src="https://img.icons8.com/parakeet-line/48/medium-volume.png"
-                    alt="Medium volume"
-                    className="player-volume-icon"
-                  />
+                  <span className="player-volume-readout">{isMuted || volume === 0 ? "MUTE" : `VOL ${Math.round(volume * 100)}`}</span>
                 ) : (
-                  <img
-                    src="https://img.icons8.com/parakeet-line/48/high-volume.png"
-                    alt="High volume"
-                    className="player-volume-icon"
-                  />
+                  <span className="player-volume-readout">{isMuted || volume === 0 ? "MUTE" : `VOL ${Math.round(volume * 100)}`}</span>
                 )}
               </button>
               <input
@@ -3551,16 +3520,7 @@ const Player = memo(function Player({
                     onClick={togglePlayPause}
                     aria-label={isPlaying ? "Pause" : "Play"}
                   >
-                    {isPlaying ? (
-                      <svg width="28" height="28" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                        <rect x="5" y="4" width="5" height="16" rx="1" />
-                        <rect x="14" y="4" width="5" height="16" rx="1" />
-                      </svg>
-                    ) : (
-                      <svg width="28" height="28" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                        <polygon points="6 3 20 12 6 21 6 3" />
-                      </svg>
-                    )}
+                    {isPlaying ? <ArchiveIcon name="pause" size={20} /> : <ArchiveIcon name="play" size={20} />}
                   </button>
                   <button type="button" onClick={handleNext} aria-label="Next track">
                     <svg width="25" height="25" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
@@ -3596,20 +3556,7 @@ const Player = memo(function Player({
             >
               <div className="player-device-menu-title">
                 <span className="player-device-menu-title-icon" aria-hidden="true">
-                  <svg
-                    width="15"
-                    height="15"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="1.8"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  >
-                    <rect x="3" y="5" width="13" height="10" rx="2" />
-                    <path d="M8 19h12a1 1 0 0 0 1-1v-7" />
-                    <path d="M8 19l-2 2" />
-                  </svg>
+                  <ArchiveIcon name="device" size={15} />
                 </span>
                 <span>Listen on</span>
               </div>
@@ -4202,11 +4149,7 @@ const Player = memo(function Player({
           }}
           aria-label="Choose listening device"
         >
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <rect x="3" y="5" width="13" height="10" rx="2" />
-            <path d="M8 19h12a1 1 0 0 0 1-1v-7" />
-            <path d="M8 19l-2 2" />
-          </svg>
+          <ArchiveIcon name="device" size={15} />
         </button>
         <button
           type="button"
@@ -4217,16 +4160,7 @@ const Player = memo(function Player({
           }}
           aria-label={isPlaying ? "Pause" : "Play"}
         >
-          {isPlaying ? (
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
-              <rect x="6" y="4" width="4" height="16" />
-              <rect x="14" y="4" width="4" height="16" />
-            </svg>
-          ) : (
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
-              <polygon points="5 3 19 12 5 21 5 3" />
-            </svg>
-          )}
+          {isPlaying ? <ArchiveIcon name="pause" size={20} /> : <ArchiveIcon name="play" size={20} />}
         </button>
         <button
           type="button"
@@ -4237,11 +4171,7 @@ const Player = memo(function Player({
           }}
           aria-label={isLiked ? "Unlike" : "Like"}
         >
-          <img
-            src="https://img.icons8.com/parakeet-line/48/like.png"
-            alt={isLiked ? "Unlike" : "Like"}
-            className="player-like-icon"
-          />
+          {isLiked ? <ArchiveIcon name="heart-filled" size={16} /> : <ArchiveIcon name="heart" size={16} />}
         </button>
       </div>
       <div
@@ -4269,22 +4199,7 @@ const Player = memo(function Player({
                 onClick={() => setIsFullscreenPlayerOpen(true)}
                 aria-label="Open fullscreen player"
               >
-                <svg
-                  width="18"
-                  height="18"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.8"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  aria-hidden="true"
-                >
-                  <path d="M8 3H5a2 2 0 0 0-2 2v3" />
-                  <path d="M16 3h3a2 2 0 0 1 2 2v3" />
-                  <path d="M21 16v3a2 2 0 0 1-2 2h-3" />
-                  <path d="M3 16v3a2 2 0 0 0 2 2h3" />
-                </svg>
+                <ArchiveIcon name="fullscreen" size={15} />
               </button>
               <button
                 type="button"
@@ -4322,11 +4237,7 @@ const Player = memo(function Player({
                       onClick={() => void toggleLike()}
                       aria-label={isLiked ? "Unlike" : "Like"}
                     >
-                      <img
-                        src="https://img.icons8.com/parakeet-line/48/like.png"
-                        alt={isLiked ? "Unlike" : "Like"}
-                        className="player-like-icon"
-                      />
+                      {isLiked ? <ArchiveIcon name="heart-filled" size={16} /> : <ArchiveIcon name="heart" size={16} />}
                     </button>
                   </div>
                   <div className="mobile-player-sheet-actions-right">
@@ -4336,11 +4247,7 @@ const Player = memo(function Player({
                       onClick={() => setIsMobileDeviceSheetOpen(true)}
                       aria-label="Choose listening device"
                     >
-                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                        <rect x="3" y="5" width="13" height="10" rx="2" />
-                        <path d="M8 19h12a1 1 0 0 0 1-1v-7" />
-                        <path d="M8 19l-2 2" />
-                      </svg>
+                      <ArchiveIcon name="device" size={15} />
                     </button>
                     <div className="mobile-player-sheet-playlist-wrap">
                       <button
@@ -4395,20 +4302,7 @@ const Player = memo(function Player({
                     aria-label={isShuffle ? "Shuffle Off" : "Shuffle On"}
                     title={isShuffle ? "Shuffle Off" : "Shuffle On"}
                   >
-                    <svg
-                      width="20"
-                      height="20"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="2"
-                    >
-                      <polyline points="16 3 21 3 21 8"></polyline>
-                      <line x1="4" y1="20" x2="21" y2="3"></line>
-                      <polyline points="21 16 21 21 16 21"></polyline>
-                      <line x1="15" y1="15" x2="21" y2="21"></line>
-                      <line x1="4" y1="4" x2="9" y2="9"></line>
-                    </svg>
+                    <ArchiveIcon name="shuffle" size={17} />
                   </button>
                   <button
                     type="button"
@@ -4416,17 +4310,7 @@ const Player = memo(function Player({
                     onClick={handlePrevious}
                     title="Previous"
                   >
-                    <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor">
-                      <line
-                        x1="5"
-                        y1="4"
-                        x2="5"
-                        y2="20"
-                        stroke="currentColor"
-                        strokeWidth="2"
-                      />
-                      <polygon points="19 3 19 21 5 12 19 3" />
-                    </svg>
+                    <ArchiveIcon name="rewind" size={18} />
                   </button>
                   <button
                     type="button"
@@ -4445,23 +4329,7 @@ const Player = memo(function Player({
                         <circle className="player-loading-spinner-track" cx="12" cy="12" r="9" />
                         <path className="player-loading-spinner-head" d="M21 12a9 9 0 0 0-9-9" />
                       </svg>
-                    ) : isPlaying ? (
-                      <svg
-                        width="24"
-                        height="24"
-                        viewBox="0 0 24 24"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="2"
-                      >
-                        <rect x="6" y="4" width="4" height="16" />
-                        <rect x="14" y="4" width="4" height="16" />
-                      </svg>
-                    ) : (
-                      <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor">
-                        <polygon points="5 3 19 12 5 21 5 3" />
-                      </svg>
-                    )}
+                    ) : isPlaying ? <ArchiveIcon name="pause" size={20} /> : <ArchiveIcon name="play" size={20} />}
                   </button>
                   <button
                     type="button"
@@ -4469,17 +4337,7 @@ const Player = memo(function Player({
                     onClick={handleNext}
                     title="Next"
                   >
-                    <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor">
-                      <polygon points="5 3 5 21 19 12 5 3" />
-                      <line
-                        x1="19"
-                        y1="4"
-                        x2="19"
-                        y2="20"
-                        stroke="currentColor"
-                        strokeWidth="2"
-                      />
-                    </svg>
+                    <ArchiveIcon name="ffwd" size={18} />
                   </button>
                   <button
                     type="button"
@@ -4497,21 +4355,7 @@ const Player = memo(function Player({
                         : "Repeat Off"
                     }
                   >
-                    <svg
-                      width="20"
-                      height="20"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="2"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    >
-                      <path d="m17 2 4 4-4 4" />
-                      <path d="M3 11V9a3 3 0 0 1 3-3h15" />
-                      <path d="m7 22-4-4 4-4" />
-                      <path d="M21 13v2a3 3 0 0 1-3 3H3" />
-                    </svg>
+                    <ArchiveIcon name="repeat" size={17} />
                     {repeatMode ? (
                       <span className="player-repeat-count">{repeatMode}</span>
                     ) : null}
@@ -4698,9 +4542,7 @@ const Player = memo(function Player({
               onClick={() => setIsMobileDeviceSheetOpen(false)}
               aria-label="Close device menu"
             >
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
-                <path d="M6 6l12 12M18 6L6 18" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
-              </svg>
+              <ArchiveIcon name="close" size={16} />
             </button>
           </div>
           <div className="mobile-device-sheet-list">

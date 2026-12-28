@@ -8196,3 +8196,251 @@ body.electron .main-area {
     animation: none;
   }
 }
+
+/* === Archivewear Typography: Archivo + IBM Plex Mono === */
+:root {
+  --font-ui: "Archivo Variable", "Archivo", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --sc-border-hairline: rgba(255, 255, 255, 0.14);
+  --sc-border-strong: rgba(255, 255, 255, 0.28);
+  --sc-surface-flat: #0a0a0c;
+  --sc-surface-elevated: #111114;
+}
+
+body,
+button,
+input,
+select,
+textarea {
+  font-family: var(--font-ui);
+  letter-spacing: -0.015em;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Care-label monospace only on explicit numeric/meta classes */
+.player-time,
+.track-duration,
+.sc-search-kbd {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.04em;
+}
+
+/* Sharp 0px archivewear search bar */
+.sc-search-bar {
+  border-radius: 0px;
+  border: 1px solid var(--sc-border-hairline);
+  background: var(--sc-surface-elevated);
+  box-shadow: none;
+}
+
+.sc-search-bar:focus-within {
+  border-color: var(--sc-border-strong);
+  background: var(--sc-surface-flat);
+  box-shadow: none;
+}
+
+.sc-search-input {
+  font-family: var(--font-ui);
+  letter-spacing: -0.01em;
+}
+
+.sc-search-kbd {
+  border-radius: 0px;
+  border: 1px solid var(--sc-border-hairline);
+  background: transparent;
+  text-transform: uppercase;
+  font-size: 10px;
+}
+
+.sc-search-clear {
+  border-radius: 0px;
+}
+
+/* === ArchiveIcon Optical Calibration === */
+.archive-icon-play {
+  transform: scale(1.15);
+  transform-origin: center;
+}
+/* === Archivewear Volume Slider === */
+.player-volume-slider,
+.player-volume-slider-vertical,
+input[type="range"].player-volume-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  background: rgba(255, 255, 255, 0.16);
+  border-radius: 0px;
+  cursor: pointer;
+}
+
+.player-volume-slider {
+  height: 2px;
+}
+
+.player-volume-slider::-webkit-slider-runnable-track {
+  height: 2px;
+  border-radius: 0px;
+  background: transparent;
+}
+
+.player-volume-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 6px;
+  height: 12px;
+  margin-top: -5px;
+  border-radius: 0px;
+  background: #f4f4f5;
+  border: none;
+  box-shadow: none;
+}
+
+.player-volume-slider-vertical::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 12px;
+  height: 6px;
+  border-radius: 0px;
+  background: #f4f4f5;
+  border: none;
+  box-shadow: none;
+}
+
+.player-volume-slider:hover::-webkit-slider-thumb,
+.player-volume-slider-vertical:hover::-webkit-slider-thumb {
+  background: #ffffff;
+}
+
+/* === Archivewear Volume Readout === */
+.player-volume-readout {
+  display: inline-block;
+  min-width: 48px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  line-height: 1;
+  text-transform: uppercase;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* === Archivewear Player Readability Tint (Cascade Override) === */
+.player-bar .player-container,
+.player-container {
+  background: rgba(11, 11, 13, 0.92) !important;
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: none;
+}
+
+.player-artwork,
+.player-cover,
+.player-track-artwork,
+.player-container img[alt*="artwork" i],
+.player-container img[alt*="cover" i] {
+  align-self: center;
+  margin-top: auto;
+  margin-bottom: auto;
+  object-fit: cover;
+}
+
+@media (max-width: 768px) {
+  .player-bar {
+    background: transparent !important;
+  }
+
+  .player-bar .player-container {
+    pointer-events: auto;
+    background: rgba(11, 11, 13, 0.96) !important;
+  }
+}
+/* === Archivewear Volume Slider Auto-Fade === */
+.player-volume-control,
+.player-volume-wrap,
+.player-volume-slider-wrap {
+  display: inline-flex;
+  align-items: center;
+}
+
+.player-volume-control .player-volume-slider,
+.player-volume-wrap .player-volume-slider,
+.player-volume-slider-wrap .player-volume-slider,
+.player-volume-slider {
+  opacity: 0;
+  width: 0;
+  min-width: 0;
+  margin-left: 0;
+  pointer-events: none;
+  transition: opacity 180ms ease, width 220ms ease, margin-left 220ms ease;
+}
+
+.player-volume-control:hover .player-volume-slider,
+.player-volume-control:focus-within .player-volume-slider,
+.player-volume-wrap:hover .player-volume-slider,
+.player-volume-wrap:focus-within .player-volume-slider,
+.player-volume-slider-wrap:hover .player-volume-slider,
+.player-volume-slider-wrap:focus-within .player-volume-slider,
+.player-volume-slider:active {
+  opacity: 1;
+  width: 92px;
+  margin-left: 8px;
+  pointer-events: auto;
+}
+
+/* === Window Focus Volume Visibility === */
+.player-volume-control,
+.player-volume-wrap,
+.player-volume-slider-wrap {
+  display: inline-flex;
+  align-items: center;
+  opacity: 0.42;
+  transition: opacity 180ms ease;
+}
+
+.player-volume-control:hover,
+.player-volume-control:focus-within,
+.player-volume-wrap:hover,
+.player-volume-wrap:focus-within,
+.player-volume-slider-wrap:hover,
+.player-volume-slider-wrap:focus-within {
+  opacity: 1;
+}
+
+/* Collapsed by default (and when window is unfocused) */
+.player-volume-control .player-volume-slider,
+.player-volume-wrap .player-volume-slider,
+.player-volume-slider-wrap .player-volume-slider,
+.player-volume-slider,
+html.window-unfocused .player-volume-control .player-volume-slider,
+html.window-unfocused .player-volume-wrap .player-volume-slider,
+html.window-unfocused .player-volume-slider-wrap .player-volume-slider,
+html.window-unfocused .player-volume-slider {
+  opacity: 0;
+  width: 0;
+  min-width: 0;
+  margin-left: 0;
+  pointer-events: none;
+  transition: opacity 180ms ease, width 220ms ease, margin-left 220ms ease;
+}
+
+/* Expanded when window is focused (still dimmed until hovered) */
+html:not(.window-unfocused) .player-volume-control .player-volume-slider,
+html:not(.window-unfocused) .player-volume-wrap .player-volume-slider,
+html:not(.window-unfocused) .player-volume-slider-wrap .player-volume-slider,
+html:not(.window-unfocused) .player-volume-slider {
+  opacity: 1;
+  width: 92px;
+  margin-left: 8px;
+  pointer-events: auto;
+}
+/* === Pin Fullscreen Button === */
+button[aria-label="Open fullscreen player"],
+.player-fullscreen-btn {
+  opacity: 1 !important;
+  pointer-events: auto;
+  transform: none !important;
+  margin-left: auto;
+  flex-shrink: 0;
+}

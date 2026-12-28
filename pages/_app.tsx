@@ -1,9 +1,11 @@
-import "../src/styles/soundcloudy-search.css";
 import type { AppProps } from "next/app";
 import Head from "next/head";
 import { useEffect } from "react";
-import "@fontsource-variable/ibm-plex-sans";
+import "@fontsource-variable/archivo";
+import "@fontsource/ibm-plex-mono/400.css";
+import "@fontsource/ibm-plex-mono/500.css";
 import "../src/styles/main.css";
+import "../src/styles/soundcloudy-search.css";
 import { getClientApiBase } from "../src/lib/runtimeConfig";
 
 if (

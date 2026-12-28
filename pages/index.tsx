@@ -28,6 +28,7 @@ import {
 } from "../src/lib/soundcloudMutations";
 import dynamic from "next/dynamic";
 import GirlfriendLogin from "./girlfriend";
+import { ArchiveIcon } from "../src/components/ArchiveIcon";
 
 const HomePage = dynamic(() => import("./homepage"), { ssr: false });
 
@@ -5140,10 +5141,12 @@ export default function Home() {
 
       <div className="top-bar">
         <div className="search-box" ref={searchBoxRef}>
-          <div className="search-input-wrap">
+          <div className="sc-search-bar">
+            <ArchiveIcon name="search" size={14} className="sc-search-icon" />
             <input
               ref={searchInputRef}
               type="text"
+              className="sc-search-input"
               placeholder="Search for songs..."
               value={query}
               onChange={(e) => {
@@ -5161,7 +5164,7 @@ export default function Home() {
             {query.trim().length > 0 && (
               <button
                 type="button"
-                className="search-clear-btn"
+                className="sc-search-clear"
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={() => {
                   setQuery("");
@@ -5171,32 +5174,11 @@ export default function Home() {
                 }}
                 aria-label="Clear search"
               >
-                <svg
-                  width="10"
-                  height="10"
-                  viewBox="0 0 10 10"
-                  aria-hidden="true"
-                >
-                  <path
-                    d="M2 2l6 6M8 2L2 8"
-                    stroke="currentColor"
-                    strokeWidth="1.4"
-                    strokeLinecap="round"
-                  />
-                </svg>
+                <ArchiveIcon name="close" size={12} />
               </button>
             )}
+            <span className="sc-search-kbd">/</span>
           </div>
-          <button
-            className="search-submit-btn"
-            onClick={() => {
-              setShowSuggestions(false);
-              handleSearch();
-            }}
-            disabled={loading}
-          >
-            {loading ? "..." : "Search"}
-          </button>
           {showSuggestions && query.trim().length > 0 && (
             <div className="search-suggestions">
               {suggestLoading && (

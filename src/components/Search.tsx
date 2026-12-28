@@ -1,6 +1,7 @@
-// Or wherever your search is implemented
+﻿// Or wherever your search is implemented
 
 import { useState, useCallback, useRef, useEffect } from "react";
+import { extractSoundCloudUrl } from "../utils/soundcloudUrl";
 
 export default function Search() {
   const [query, setQuery] = useState("");
@@ -9,36 +10,75 @@ export default function Search() {
   const [hasMore, setHasMore] = useState(false);
   const [nextOffset, setNextOffset] = useState(0);
   const [isSearching, setIsSearching] = useState(false);
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const observerTarget = useRef<HTMLDivElement>(null);
 
-  // Initial search
-  const handleSearch = useCallback(async (searchQuery: string) => {
-    if (!searchQuery.trim()) {
-      setResults([]);
-      setHasMore(false);
-      return;
-    }
-
+  const playSoundCloudUrl = useCallback(async (rawUrl: string) => {
     setLoading(true);
     setIsSearching(true);
+    setStatusMessage("Resolving link...");
 
     try {
-      const response = await fetch(
-        `/api/search?q=${encodeURIComponent(searchQuery)}&offset=0&limit=20`,
+      const res = await fetch(`/api/resolve-url?url=${encodeURIComponent(rawUrl)}`);
+      const data = res.ok ? await res.json() : { url: rawUrl };
+      const resolvedUrl = data.url || rawUrl;
+
+      window.dispatchEvent(
+        new CustomEvent("soundcloudy:play-url", {
+          detail: { url: resolvedUrl, autoplay: true },
+        }),
       );
-      const data = await response.json();
-      setResults(data.collection || []);
-      setHasMore(data.hasMore);
-      setNextOffset(20);
-    } catch (error) {
-      console.error("Search failed:", error);
+
       setResults([]);
+      setHasMore(false);
+      setStatusMessage(null);
+      return true;
+    } catch {
+      setStatusMessage(null);
+      return false;
     } finally {
       setLoading(false);
     }
   }, []);
 
-  // Load more results
+  const handleSearch = useCallback(
+    async (searchQuery: string) => {
+      const trimmed = searchQuery.trim();
+      if (!trimmed) {
+        setResults([]);
+        setHasMore(false);
+        setStatusMessage(null);
+        return;
+      }
+
+      const detectedUrl = extractSoundCloudUrl(trimmed);
+      if (detectedUrl) {
+        const played = await playSoundCloudUrl(detectedUrl);
+        if (played) return;
+      }
+
+      setLoading(true);
+      setIsSearching(true);
+      setStatusMessage(null);
+
+      try {
+        const response = await fetch(
+          `/api/search?q=${encodeURIComponent(trimmed)}&offset=0&limit=20`,
+        );
+        const data = await response.json();
+        setResults(data.collection || []);
+        setHasMore(data.hasMore);
+        setNextOffset(20);
+      } catch (error) {
+        console.error("Search failed:", error);
+        setResults([]);
+      } finally {
+        setLoading(false);
+      }
+    },
+    [playSoundCloudUrl],
+  );
+
   const loadMore = useCallback(async () => {
     if (!query.trim() || loading || !hasMore) return;
 
@@ -60,7 +100,6 @@ export default function Search() {
     }
   }, [query, nextOffset, hasMore, loading]);
 
-  // Infinite scroll with Intersection Observer
   useEffect(() => {
     const observer = new IntersectionObserver(
       (entries) => {
@@ -80,15 +119,18 @@ export default function Search() {
 
   const handleSearchInput = (value: string) => {
     setQuery(value);
+    if (extractSoundCloudUrl(value)) {
+      return;
+    }
     if (value.trim()) {
       handleSearch(value);
     } else {
       setResults([]);
       setIsSearching(false);
+      setStatusMessage(null);
     }
   };
 
-  // Use Next.js router for SPA navigation
   const router = require("next/router").useRouter();
 
   return (
@@ -96,12 +138,28 @@ export default function Search() {
       <input
         type="text"
         className="search-input"
-        placeholder="Search tracks..."
+        placeholder="Search tracks or paste SoundCloud link..."
         value={query}
         onChange={(e) => handleSearchInput(e.target.value)}
+        onPaste={(e) => {
+          const pasted = e.clipboardData.getData("text");
+          const url = extractSoundCloudUrl(pasted);
+          if (url) {
+            e.preventDefault();
+            setQuery(url);
+            void playSoundCloudUrl(url);
+          }
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            void handleSearch(query);
+          }
+        }}
       />
 
-      {loading && results.length === 0 && (
+      {statusMessage && <div className="loading">{statusMessage}</div>}
+      {loading && results.length === 0 && !statusMessage && (
         <div className="loading">Loading results...</div>
       )}
 
@@ -126,15 +184,7 @@ export default function Search() {
         ))}
       </div>
 
-      {/* Infinite scroll trigger */}
-      <div ref={observerTarget} className="scroll-trigger">
-        {loading && results.length > 0 && (
-          <div className="loading">Loading more...</div>
-        )}
-        {!hasMore && results.length > 0 && (
-          <div className="end-message">No more results</div>
-        )}
-      </div>
+      <div ref={observerTarget} />
     </div>
   );
 }
