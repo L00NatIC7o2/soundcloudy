@@ -9487,3 +9487,698 @@ body:has(.login-page) {
   background: rgba(255, 255, 255, 0.05) !important;
   border-bottom-color: rgba(255, 255, 255, 0.16) !important;
 }
+/* === Archivewear Collapsing Playlist Header (3-Row Scale) === */
+.playlist-view,
+.playlist-view-content,
+.playlist-track-list {
+  min-height: 0 !important;
+  padding-bottom: 16px !important;
+}
+
+.playlist-header-sticky:not(.track-panel-header) {
+  position: sticky;
+  top: 0;
+  z-index: 15;
+  background: transparent !important;
+  transition:
+    padding 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    height 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    gap 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.playlist-header-sticky:not(.track-panel-header)::before,
+.playlist-header-sticky:not(.track-panel-header)::after {
+  background: transparent !important;
+}
+
+.playlist-header-sticky:not(.track-panel-header) input,
+.playlist-header-sticky:not(.track-panel-header) .playlist-search,
+.playlist-header-sticky:not(.track-panel-header) .playlist-search-box {
+  background: transparent !important;
+  background-color: transparent !important;
+  box-shadow: none !important;
+}
+
+.playlist-header-sticky.collapsed:not(.track-panel-header) {
+  display: flex !important;
+  flex-direction: row !important;
+  align-items: center !important;
+  height: 168px !important;
+  max-height: 168px !important;
+  min-height: 168px !important;
+  padding: 14px 20px !important;
+  gap: 18px !important;
+  overflow: hidden !important;
+  background: rgba(0, 0, 0, 0.18) !important;
+  backdrop-filter: blur(10px) !important;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1) !important;
+}
+
+.playlist-header-sticky.collapsed:not(.track-panel-header) .playlist-header-cover {
+  width: 136px !important;
+  height: 136px !important;
+  min-width: 136px !important;
+  min-height: 136px !important;
+  border-radius: 2px !important;
+  flex-shrink: 0 !important;
+}
+
+.playlist-header-sticky.collapsed:not(.track-panel-header) .playlist-header-main {
+  display: flex !important;
+  flex-direction: column !important;
+  justify-content: center !important;
+  gap: 8px !important;
+  min-width: 0 !important;
+  flex: 1 !important;
+}
+
+.playlist-header-sticky.collapsed:not(.track-panel-header) .playlist-header-title {
+  font-size: 26px !important;
+  line-height: 1.15 !important;
+  margin: 0 !important;
+  white-space: nowrap !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+}
+
+.playlist-header-sticky.collapsed:not(.track-panel-header) .playlist-header-artist {
+  font-size: 12px !important;
+  opacity: 0.85 !important;
+}
+
+.playlist-header-sticky.collapsed:not(.track-panel-header) .playlist-header-actions {
+  display: flex !important;
+  align-items: center !important;
+  gap: 10px !important;
+}
+
+/* === Trim Short-Playlist Bottom Dead Space === */
+.playlist-view:has(.playlist-track-list),
+.playlist-view > div:last-child,
+.playlist-track-list:last-child {
+  margin-bottom: 0 !important;
+  padding-bottom: 12px !important;
+}
+
+.playlist-view,
+.playlist-view-content {
+  height: auto !important;
+  min-height: 0 !important;
+  align-content: start !important;
+}
+
+/* === Tighter Main Content Bottom Clearance === */
+.main-content {
+  padding-bottom: 24px !important;
+}
+/* === Clean Collapsed Header (No Black Box) === */
+.playlist-header-sticky.collapsed:not(.track-panel-header) {
+  background: transparent !important;
+  backdrop-filter: blur(16px) saturate(130%) !important;
+  -webkit-backdrop-filter: blur(16px) saturate(130%) !important;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.12) !important;
+}
+
+.playlist-header-sticky.collapsed:not(.track-panel-header) input,
+.playlist-header-sticky.collapsed:not(.track-panel-header) .playlist-search,
+.playlist-header-sticky.collapsed:not(.track-panel-header) .playlist-search-box {
+  background: transparent !important;
+  background-color: transparent !important;
+  border: 1px solid rgba(255, 255, 255, 0.16) !important;
+  box-shadow: none !important;
+}
+
+/* === Short-Playlist Bottom Space Trim === */
+.playlist-view,
+.playlist-view-content,
+.playlist-track-list {
+  min-height: 0 !important;
+  height: auto !important;
+  margin-bottom: 0 !important;
+}
+
+.main-content {
+  padding-bottom: 24px !important;
+}
+
+/* === Center-Safe Futuristic Player Bar Unfold (Rounded Outline) === */
+.player-bar,
+.player-bar::before,
+.player-bar::after {
+  border-radius: 999px !important;
+}
+
+@keyframes archivePlayerUnfold {
+  0% {
+    opacity: 0;
+    clip-path: inset(0 46% 0 46% round 999px);
+    filter: brightness(2.0);
+  }
+  45% {
+    opacity: 1;
+    clip-path: inset(0 2% 0 2% round 999px);
+    filter: brightness(1.4);
+  }
+  100% {
+    opacity: 1;
+    clip-path: inset(0 0% 0 0% round 999px);
+    filter: brightness(1);
+  }
+}
+
+.player-bar {
+  animation: archivePlayerUnfold 640ms cubic-bezier(0.19, 1, 0.22, 1) 80ms both !important;
+}
+
+.player-bar > * {
+  animation: archivePlayerContentIn 420ms ease 260ms both;
+}
+
+@keyframes archivePlayerContentIn {
+  0% {
+    opacity: 0;
+    filter: blur(4px);
+  }
+  100% {
+    opacity: 1;
+    filter: blur(0);
+  }
+}
+
+/* === Force Matching Player Pill Radius & Outline === */
+.player-bar,
+.player-bar > *,
+.player-bar::before,
+.player-bar::after {
+  border-radius: 999px !important;
+  overflow: hidden !important;
+}
+
+.player-bar {
+  outline-offset: 0 !important;
+}
+
+/* === Collapse Remaining Short-List Bottom Space === */
+/* === Single-Scroller Playlist View (No Outer Overflow) === */
+.main-area,
+#main-area-scroll,
+.main-content {
+  padding-bottom: 0 !important;
+}
+
+.playlist-view {
+  display: flex !important;
+  flex-direction: column !important;
+  height: 100% !important;
+  max-height: 100% !important;
+  min-height: 0 !important;
+  overflow: hidden !important;
+}
+
+.playlist-header-sticky:not(.track-panel-header) {
+  flex: 0 0 auto !important;
+}
+
+.playlist-track-list {
+  flex: 1 1 auto !important;
+  min-height: 0 !important;
+  overflow-y: auto !important;
+  overflow-x: hidden !important;
+  padding-bottom: 92px !important;
+}
+/* === Viewport-Locked Playlist Shell (Only Track List Scrolls) === */
+html:has(.playlist-view),
+body:has(.playlist-view),
+#__next:has(.playlist-view),
+.app-shell:has(.playlist-view),
+.main-area:has(.playlist-view),
+#main-area-scroll:has(.playlist-view),
+.main-content:has(.playlist-view) {
+  height: 100vh !important;
+  max-height: 100vh !important;
+  min-height: 0 !important;
+  overflow: hidden !important;
+  overscroll-behavior: none !important;
+  padding-bottom: 0 !important;
+}
+
+.main-content:has(.playlist-view) > div,
+.playlist-view-content {
+  height: 100% !important;
+  max-height: 100% !important;
+  min-height: 0 !important;
+  display: flex !important;
+  flex-direction: column !important;
+  overflow: hidden !important;
+}
+
+.playlist-view {
+  flex: 1 1 0 !important;
+  height: 100% !important;
+  max-height: 100% !important;
+  min-height: 0 !important;
+  display: flex !important;
+  flex-direction: column !important;
+  overflow: hidden !important;
+}
+
+.playlist-header-sticky:not(.track-panel-header) {
+  flex: 0 0 auto !important;
+}
+
+.playlist-track-list {
+  flex: 1 1 0 !important;
+  min-height: 0 !important;
+  height: 100% !important;
+  overflow-y: auto !important;
+  overflow-x: hidden !important;
+  overscroll-behavior: contain;
+  padding-bottom: 116px !important;
+}
+/* === Stable Track-List Scrollbar & Clean Bottom Clearance === */
+.playlist-view .playlist-track-list,
+.playlist-track-list {
+  margin-left: 18px !important;
+  margin-right: 18px !important;
+  margin-top: 0 !important;
+  margin-bottom: 0 !important;
+  padding-left: 12px !important;
+  padding-right: 12px !important;
+  padding-top: 0 !important;
+  padding-bottom: 124px !important;
+  width: auto !important;
+  background: transparent !important;
+  background-color: transparent !important;
+  border: none !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  overflow-anchor: none !important;
+  scrollbar-gutter: stable both-edges;
+}
+
+.playlist-header-sticky:not(.track-panel-header) {
+  transition: none !important;
+  will-change: auto !important;
+}
+
+.right-panel,
+.queue-panel,
+.friends-panel,
+.now-playing-panel {
+  padding-bottom: 112px !important;
+}
+
+/* === Clean Playlist Layout & Native Scrollbar === */
+.app-scrollbar,
+.app-scrollbar-thumb {
+  display: none;
+}
+
+.app-shell,
+.main-area {
+  min-height: 0;
+}
+
+.playlist-view {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  max-height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.playlist-header-sticky:not(.track-panel-header),
+.playlist-header-sticky.collapsed:not(.track-panel-header) {
+  flex: 0 0 auto;
+  overflow: visible;
+}
+
+.playlist-track-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overflow-anchor: none;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.28) transparent;
+  padding-bottom: 148px;
+  scroll-padding-bottom: 148px;
+}
+
+.playlist-track-list::-webkit-scrollbar {
+  width: 8px;
+}
+
+.playlist-track-list::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.playlist-track-list::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.26);
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+.playlist-track-list::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.44);
+  background-clip: content-box;
+}
+/* === Restore Full Track-List Scroll Range (No Custom Rail) === */
+.app-shell > .app-scrollbar,
+.app-scrollbar,
+.app-scrollbar-thumb {
+  display: none !important;
+}
+
+.app-shell:has(.playlist-view) .main-area,
+.app-shell:has(.playlist-view) #main-area-scroll,
+.app-shell:has(.playlist-view) .main-content {
+  height: 100% !important;
+  max-height: 100% !important;
+  min-height: 0 !important;
+  padding-bottom: 0 !important;
+  overflow: hidden !important;
+}
+
+.app-shell:has(.playlist-view) .playlist-view {
+  display: flex !important;
+  flex-direction: column !important;
+  height: 100% !important;
+  max-height: 100% !important;
+  min-height: 0 !important;
+  overflow: hidden !important;
+}
+
+.app-shell:has(.playlist-view) .playlist-header-sticky:not(.track-panel-header),
+.app-shell:has(.playlist-view) .playlist-header-sticky.collapsed:not(.track-panel-header) {
+  flex: 0 0 auto !important;
+  overflow: visible !important;
+}
+
+.app-shell:has(.playlist-view) .playlist-track-list {
+  flex: 1 1 0 !important;
+  min-height: 0 !important;
+  height: auto !important;
+  max-height: none !important;
+  overflow-y: auto !important;
+  overflow-x: hidden !important;
+  scrollbar-width: thin !important;
+  padding-bottom: 160px !important;
+  scroll-padding-bottom: 160px !important;
+}
+
+/* === Clamp Playlist Shell Strictly Inside Viewport === */
+.app-shell:has(.playlist-view) {
+  height: 100vh !important;
+  max-height: 100vh !important;
+  overflow: hidden !important;
+}
+
+.app-shell:has(.playlist-view) .main-area,
+.app-shell:has(.playlist-view) #main-area-scroll,
+.app-shell:has(.playlist-view) .main-content {
+  box-sizing: border-box !important;
+  height: 100% !important;
+  max-height: 100% !important;
+  min-height: 0 !important;
+  padding-bottom: 0 !important;
+  overflow: hidden !important;
+}
+
+.app-shell:has(.playlist-view) .playlist-view {
+  box-sizing: border-box !important;
+  height: 100% !important;
+  max-height: 100% !important;
+  min-height: 0 !important;
+  overflow: hidden !important;
+}
+
+.app-shell:has(.playlist-view) .playlist-track-list {
+  padding-bottom: 168px !important;
+  scroll-padding-bottom: 168px !important;
+}
+
+/* === Trim Excess Bottom Scroll Travel Past Last Track === */
+.app-shell:has(.playlist-view) .playlist-track-list,
+.playlist-track-list {
+  padding-bottom: 96px !important;
+  scroll-padding-bottom: 96px !important;
+}
+
+/* === Recover Track-List Viewport Height & Clean End Stop === */
+.app-shell:has(.playlist-view) .playlist-track-list {
+  flex: 1 1 auto !important;
+  min-height: 360px !important;
+  padding-bottom: 96px !important;
+  scroll-padding-bottom: 96px !important;
+}
+
+/* === Recover Track-List Viewport Height & Clean End Stop === */
+.app-shell:has(.playlist-view) .playlist-track-list {
+  flex: 1 1 auto !important;
+  min-height: 360px !important;
+  padding-bottom: 96px !important;
+  scroll-padding-bottom: 96px !important;
+}
+
+/* === Stop Track-List & Scrollbar Bottom At Viewport Clearance === */
+.app-shell:has(.playlist-view) .playlist-track-list {
+  max-height: calc(100dvh - 468px) !important;
+  padding-bottom: 16px !important;
+  scroll-padding-bottom: 16px !important;
+}
+
+/* === Consolidated Track Panel Framing & Controls (76px) === */
+section.track-panel-shell,
+section.track-panel-shell:not(.track-panel-shell-maximized),
+section.track-panel-shell.track-panel-shell-expanded,
+section.track-panel-shell.track-panel-shell-maximized {
+  --track-panel-expanded-top: 76px;
+  top: 76px !important;
+  height: calc(100dvh - 176px) !important;
+  max-height: calc(100dvh - 176px) !important;
+  border-radius: 18px !important;
+  overflow: hidden !important;
+  clip-path: inset(0 round 18px) !important;
+  background: #070708 !important;
+  box-sizing: border-box !important;
+}
+
+section.track-panel-shell .track-panel-card {
+  height: 100% !important;
+  max-height: 100% !important;
+  border-radius: inherit !important;
+  overflow: hidden !important;
+  background: #070708 !important;
+  border: 1px solid rgba(255, 255, 255, 0.12) !important;
+  box-shadow: 0 28px 80px rgba(0, 0, 0, 0.72) !important;
+}
+
+section.track-panel-shell .track-panel-card::before {
+  filter: blur(46px) saturate(0.28) brightness(0.38);
+  opacity: 0.52;
+}
+
+section.track-panel-shell .track-panel-card::after {
+  background: linear-gradient(
+    180deg,
+    rgba(7, 7, 8, 0.42) 0%,
+    rgba(7, 7, 8, 0.9) 52%,
+    #070708 100%
+  );
+}
+
+section.track-panel-shell .track-panel-scroll {
+  height: 100% !important;
+  max-height: 100% !important;
+  border-radius: inherit !important;
+  overflow-y: auto !important;
+  overflow-x: hidden !important;
+  scrollbar-width: thin;
+  padding-bottom: 136px;
+}
+
+section.track-panel-shell .track-panel-header {
+  position: sticky !important;
+  top: 0 !important;
+  z-index: 6 !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: flex-end !important;
+  gap: 12px !important;
+  padding-right: 12px !important;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(7, 7, 8, 0.72);
+  backdrop-filter: blur(14px);
+}
+
+section.track-panel-shell .track-panel-header-actions {
+  position: static !important;
+  margin-left: auto !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: flex-end !important;
+  gap: 6px !important;
+  flex-shrink: 0 !important;
+}
+
+section.track-panel-shell .track-panel-window-btn {
+  width: 26px !important;
+  height: 26px !important;
+  min-width: 26px !important;
+  padding: 0 !important;
+  border-radius: 7px !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  background: rgba(12, 12, 14, 0.78) !important;
+  border: 1px solid rgba(255, 255, 255, 0.14) !important;
+  color: rgba(255, 255, 255, 0.88) !important;
+}
+
+section.track-panel-shell .track-panel-window-btn:hover {
+  background: rgba(255, 255, 255, 0.14) !important;
+  border-color: rgba(255, 255, 255, 0.3) !important;
+  color: #fff !important;
+}
+
+section.track-panel-shell .track-panel-body {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding: 20px 24px 28px;
+}
+
+section.track-panel-shell .track-panel-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+section.track-panel-shell .track-panel-stat {
+  padding: 12px 14px;
+  border-right: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+section.track-panel-shell .track-panel-stat:last-child {
+  border-right: 0;
+}
+
+section.track-panel-shell .track-panel-stat-label {
+  font-family: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+  font-size: 0.68rem;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.52);
+}
+
+section.track-panel-shell .track-panel-stat-value {
+  margin-top: 4px;
+  font-size: 0.98rem;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.95);
+}
+
+section.track-panel-shell .track-panel-section {
+  padding-top: 16px;
+  border-top: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+section.track-panel-shell .track-panel-copy,
+section.track-panel-shell .track-panel-comment-body {
+  color: rgba(255, 255, 255, 0.84);
+  line-height: 1.58;
+}
+
+section.track-panel-shell .track-panel-comment img,
+section.track-panel-shell .track-panel-comment-avatar {
+  width: 36px !important;
+  height: 36px !important;
+  min-width: 36px !important;
+  border-radius: 999px !important;
+  object-fit: cover !important;
+  border: 1px solid rgba(255, 255, 255, 0.16) !important;
+}
+
+section.track-panel-shell .track-panel-comment {
+  padding: 12px 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+section.track-panel-shell .track-panel-comment:last-child {
+  border-bottom: 0;
+}
+
+section.track-panel-shell .track-panel-comment-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 6px;
+}
+
+section.track-panel-shell .track-panel-comment-user {
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.92);
+}
+
+section.track-panel-shell .track-panel-comment-time,
+section.track-panel-shell .track-panel-more {
+  font-family: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+  font-size: 0.72rem;
+  color: rgba(255, 255, 255, 0.5);
+}
+
+.track-expand-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 10040;
+  pointer-events: none;
+  background: radial-gradient(circle at center, rgba(0, 0, 0, 0.12), rgba(0, 0, 0, 0.52));
+  opacity: 0;
+  transition: opacity 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.track-expand-scrim.is-active {
+  opacity: 1;
+}
+
+.track-expand-card {
+  position: fixed;
+  z-index: 10050;
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 0;
+  overflow: hidden;
+  background: rgba(18, 18, 22, 0.94);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
+  transition:
+    left 300ms cubic-bezier(0.22, 1, 0.36, 1),
+    top 300ms cubic-bezier(0.22, 1, 0.36, 1),
+    width 300ms cubic-bezier(0.22, 1, 0.36, 1),
+    height 300ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-radius 300ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 180ms ease;
+  will-change: left, top, width, height;
+}
+
+.track-expand-card img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.track-expand-card.is-leaving {
+  opacity: 0;
+}
+
+.track-row-cover,
+.track-row-title {
+  cursor: pointer;
+}

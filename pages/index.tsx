@@ -632,6 +632,23 @@ export default function Home() {
   const trackPanelRestoreTimerRef = useRef<number | null>(null);
   const appBackgroundTimerRef = useRef<number | null>(null);
   const previousCurrentTrackRef = useRef<any>(null);
+  const [isPlaylistHeaderCollapsed, setIsPlaylistHeaderCollapsed] = useState(false);
+
+  useEffect(() => {
+    setIsPlaylistHeaderCollapsed(false);
+    const onAnyScroll = (e: Event) => {
+      const target = e.target as HTMLElement | Document | null;
+      let scrollTop = 0;
+      if (target instanceof HTMLElement) {
+        scrollTop = target.scrollTop;
+      } else if (typeof window !== "undefined") {
+        scrollTop = window.scrollY || document.documentElement.scrollTop || 0;
+      }
+      const next = false;
+    };
+    window.addEventListener("scroll", onAnyScroll, true);
+    return () => window.removeEventListener("scroll", onAnyScroll, true);
+  }, [selectedPlaylist?.id]);
   const CACHE_DURATION = 5 * 60 * 1000; // 5 minutes
   const TRACK_PANEL_ANIMATION_MS = 320;
   const TRACK_PANEL_MAXIMIZED_MINIMIZE_MS = 1200;
@@ -763,7 +780,7 @@ export default function Home() {
         scrollTarget === document.scrollingElement
           ? window.innerHeight
           : scrollTarget.clientHeight;
-      const trackHeight = Math.max(0, window.innerHeight - 8);
+      const trackHeight = scrollbarRef.current ? Math.max(0, scrollbarRef.current.clientHeight) : Math.max(0, window.innerHeight - 8);
       const maxScroll = Math.max(0, scrollTarget.scrollHeight - viewportHeight);
       const thumbHeight =
         maxScroll > 0
@@ -1317,6 +1334,83 @@ export default function Home() {
       return;
     }
     setTrackPanelState("open");
+  };
+
+  const trackExpandTimersRef = useRef<{ raf?: number; fade?: number; done?: number }>({});
+  const [trackExpandCard, setTrackExpandCard] = useState<{
+    title: string;
+    artist: string;
+    cover: string;
+    left: number;
+    top: number;
+    width: number;
+    height: number;
+    radius: number;
+    active: boolean;
+    leaving: boolean;
+  } | null>(null);
+
+  const openTrackWithExpand = (sourceEl: HTMLElement | null, track: any) => {
+    if (!track) return;
+    const rect = sourceEl?.getBoundingClientRect();
+    const cover = getTrackCover(track);
+    const title = track?.title || "";
+    const artist = track?.user?.username || track?.artist || "";
+
+    handleTrackPageOpen(track);
+
+    if (!rect || typeof window === "undefined") return;
+
+    window.cancelAnimationFrame(trackExpandTimersRef.current.raf || 0);
+    window.clearTimeout(trackExpandTimersRef.current.fade);
+    window.clearTimeout(trackExpandTimersRef.current.done);
+
+    setTrackExpandCard({
+      title,
+      artist,
+      cover,
+      left: rect.left,
+      top: rect.top,
+      width: rect.width,
+      height: rect.height,
+      radius: 10,
+      active: false,
+      leaving: false,
+    });
+
+    trackExpandTimersRef.current.raf = window.requestAnimationFrame(() => {
+      const targetEl = document.querySelector(
+        ".track-panel-card, .track-panel-header, .track-panel-shell"
+      ) as HTMLElement | null;
+      const targetRect = targetEl?.getBoundingClientRect();
+
+      const destLeft = targetRect ? targetRect.left : Math.max(96, window.innerWidth * 0.28);
+      const destTop = targetRect ? targetRect.top : 112;
+      const destWidth = targetRect ? targetRect.width : Math.min(340, window.innerWidth * 0.28);
+      const destHeight = targetRect ? targetRect.height : destWidth;
+
+      setTrackExpandCard((prev) =>
+        prev
+          ? {
+              ...prev,
+              left: destLeft,
+              top: destTop,
+              width: destWidth,
+              height: destHeight,
+              radius: 18,
+              active: true,
+            }
+          : null
+      );
+
+      trackExpandTimersRef.current.fade = window.setTimeout(() => {
+        setTrackExpandCard((prev) => (prev ? { ...prev, leaving: true } : null));
+      }, 240);
+
+      trackExpandTimersRef.current.done = window.setTimeout(() => {
+        setTrackExpandCard(null);
+      }, 420);
+    });
   };
 
   const handleTrackPanelPlay = (track: any) => {
@@ -4424,7 +4518,7 @@ export default function Home() {
                     </button>
                   </form>
                 ) : (
-                  <div className="track-row-title">{resolvedTrack.title}</div>
+                  <div className="track-row-title" onClick={(event) => { event.stopPropagation(); openTrackWithExpand(event.currentTarget, resolvedTrack); }}>{resolvedTrack.title}</div>
                 )}
                 {viewingProfile &&
                   rowKeyPrefix === "profile-track" &&
@@ -5850,7 +5944,7 @@ export default function Home() {
                   </div>
                 ) : (
                   <div
-                    className="playlist-header-sticky"
+                    className={`playlist-header-sticky ${isPlaylistHeaderCollapsed ? "collapsed" : ""}`}
                     ref={playlistHeaderRef}
                     style={
                       {
