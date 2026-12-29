@@ -243,6 +243,7 @@ const cached = skipCache ? undefined : artistCache.get(cacheKey);
     ]);
     const fetchAlbumsFallback = async () => {
       try {
+        if (!token) return [];
         const msAlbums = await fetchMixedSelectionsAlbums(req, res, token);
         return msAlbums.filter((item: any) => Number(item?.user?.id) === Number(id));
       } catch (err: any) {

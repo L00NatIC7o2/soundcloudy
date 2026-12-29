@@ -1060,7 +1060,7 @@ export default function Home() {
   useEffect(() => {
     if (typeof window === "undefined") return;
     const screen: NavHistoryEntry["screen"] = selectedPlaylist ? "playlist" : viewingLikes ? "likes" : viewingProfile ? "profile" : viewingArtist ? "track" : "discover";
-    const label = selectedPlaylist?.title || (viewingLikes ? "Liked Songs" : viewingProfile ? "Profile" : viewingArtist?.username || "Discover");
+    const label = selectedPlaylist?.title || (viewingLikes ? "Liked Songs" : viewingProfile ? "Profile" : viewingArtist ? "Artist" : "Discover");
     const url = window.location.pathname + window.location.search;
     setNavHistoryState((prev) => {
       const current = prev.entries[prev.index];
@@ -1071,7 +1071,7 @@ export default function Home() {
       saveNavHistory(nextEntries, nextIndex);
       return { entries: nextEntries, index: nextIndex };
     });
-  }, [selectedPlaylist?.id, selectedPlaylist?.title, viewingLikes, viewingProfile, viewingArtist?.id]);
+  }, [selectedPlaylist?.id, selectedPlaylist?.title, viewingLikes, viewingProfile, viewingArtist]);
 
   useEffect(() => {
     if (!contextPlaylistMenu?.trackId) {
@@ -3633,7 +3633,8 @@ export default function Home() {
       resolvePlaylistArtwork(resolved),
       resolvePlaylistArtwork(playlist),
     ].filter((u): u is string =>
-      Boolean(u) &&
+      typeof u === "string" &&
+      u.length > 0 &&
       !u.includes("default_avatar") &&
       !u.includes("sndcdn.com/assets/images/default")
     );

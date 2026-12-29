@@ -196,8 +196,9 @@ export default async function handler(
       albums = sortedSets.filter((set: any) => isAlbumSet(set));
       playlists = sortedSets.filter((set: any) => !isAlbumSet(set));
       try {
-        const qLower = String(query).toLowerCase();
-        const msAlbums = await fetchMixedSelectionsAlbums(req, res, token);
+        const qRaw = Array.isArray(req.query.q) ? req.query.q[0] : req.query.q;
+        const qLower = String(qRaw || "").toLowerCase();
+        const msAlbums = token ? await fetchMixedSelectionsAlbums(req, res, token) : [];
         const matched = msAlbums.filter((item: any) => {
           const title = String(item?.title || "").toLowerCase();
           const artist = String(item?.user?.username || "").toLowerCase();
