@@ -30,6 +30,7 @@ import dynamic from "next/dynamic";
 import GirlfriendLogin from "./girlfriend";
 import { ArchiveIcon } from "../src/components/ArchiveIcon";
 import { CheckIcon } from "@radix-ui/react-icons";
+import { loadNavHistory, saveNavHistory, resolvePlaylistArtwork, type NavHistoryEntry } from "../src/utils/navHistory";
 
 const HomePage = dynamic(() => import("./homepage"), { ssr: false });
 
@@ -59,6 +60,15 @@ type AppNotification = {
 
 export default function Home() {
   const router = useRouter();
+  const [navHistoryState, setNavHistoryState] = useState<{ entries: NavHistoryEntry[]; index: number }>(() => ({ entries: [], index: -1 }));
+  const [historyMenuOpen, setHistoryMenuOpen] = useState(false);
+  useEffect(() => { setNavHistoryState(loadNavHistory()); }, []);
+  useEffect(() => {
+    if (!historyMenuOpen) return;
+    const onDocClick = () => setHistoryMenuOpen(false);
+    window.addEventListener("click", onDocClick);
+    return () => window.removeEventListener("click", onDocClick);
+  }, [historyMenuOpen]);
   const renderHeartIcon = (filled: boolean) => (
     <ArchiveIcon
       name={filled ? "heart-filled" : "heart"}
@@ -90,6 +100,8 @@ export default function Home() {
   const [playlistTracks, setPlaylistTracks] = useState<any[]>([]);
   const [playlistTrackQuery, setPlaylistTrackQuery] = useState("");
   const [profileTracksExpanded, setProfileTracksExpanded] = useState(false);
+  const [historyExpanded, setHistoryExpanded] = useState(false);
+  const [repostsExpanded, setRepostsExpanded] = useState(false);
   const [loading, setLoading] = useState(false);
   const [currentTrack, setCurrentTrack] = useState<any>(null);
   const [sidebarExpanded, setSidebarExpanded] = useState(false);
@@ -497,6 +509,8 @@ export default function Home() {
   const [searchNextHref, setSearchNextHref] = useState<string | null>(null);
   const [likesNextHref, setLikesNextHref] = useState<string | null>(null);
   const [likesHasMore, setLikesHasMore] = useState<boolean>(false);
+  const userScrolledLikesRef = useRef(false);
+  const lastLikesFetchAtRef = useRef(0);
   const [isLoadingMore, setIsLoadingMore] = useState<boolean>(false);
   const [queue, setQueue] = useState<any[]>([]);
   const [currentQueueIndex, setCurrentQueueIndex] = useState(-1);
@@ -1040,7 +1054,24 @@ export default function Home() {
   useEffect(() => {
     setPlaylistTrackQuery("");
     setProfileTracksExpanded(false);
+    setRepostsExpanded(false);
+    setHistoryExpanded(false);
   }, [selectedPlaylist?.id, viewingLikes, viewingProfile, viewingArtist]);
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const screen: NavHistoryEntry["screen"] = selectedPlaylist ? "playlist" : viewingLikes ? "likes" : viewingProfile ? "profile" : viewingArtist ? "track" : "discover";
+    const label = selectedPlaylist?.title || (viewingLikes ? "Liked Songs" : viewingProfile ? "Profile" : viewingArtist?.username || "Discover");
+    const url = window.location.pathname + window.location.search;
+    setNavHistoryState((prev) => {
+      const current = prev.entries[prev.index];
+      if (current && current.url === url && current.label === label) return prev;
+      const base = prev.entries.slice(0, prev.index + 1);
+      const nextEntries = [...base, { id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, label, url, screen, playlistId: selectedPlaylist?.id ?? null, timestamp: Date.now() }].slice(-40);
+      const nextIndex = nextEntries.length - 1;
+      saveNavHistory(nextEntries, nextIndex);
+      return { entries: nextEntries, index: nextIndex };
+    });
+  }, [selectedPlaylist?.id, selectedPlaylist?.title, viewingLikes, viewingProfile, viewingArtist?.id]);
 
   useEffect(() => {
     if (!contextPlaylistMenu?.trackId) {
@@ -1937,6 +1968,8 @@ export default function Home() {
     setProfileAlbums([]);
     setProfileReposts([]);
     setProfileTracksExpanded(false);
+    setRepostsExpanded(false);
+    setHistoryExpanded(false);
     setPlaylistTracks([]);
     if (listeningHistory.length === 0) {
       setHistoryLoading(true);
@@ -2255,6 +2288,8 @@ export default function Home() {
     setArtistAlbums([]);
     setArtistReposts([]);
     setProfileTracksExpanded(false);
+    setRepostsExpanded(false);
+    setHistoryExpanded(false);
     setIsFollowingArtist(false);
     setCheckingArtistFollow(false);
     if (!skipScroll) {
@@ -3590,12 +3625,19 @@ export default function Home() {
           .find(Boolean) || null
       : null;
     const fallbackAvatar = resolved?.user?.avatar_url;
-    const cover =
-      normalizeArtworkUrl(artworkUrl) ||
-      normalizeArtworkUrl(trackArtwork) ||
-      normalizeArtworkUrl(visualsUrl) ||
-      normalizeArtworkUrl(fallbackAvatar);
-    return cover || "/placeholder.png";
+    const candidates = [
+      normalizeArtworkUrl(artworkUrl),
+      normalizeArtworkUrl(trackArtwork),
+      normalizeArtworkUrl(visualsUrl),
+      normalizeArtworkUrl(fallbackAvatar),
+      resolvePlaylistArtwork(resolved),
+      resolvePlaylistArtwork(playlist),
+    ].filter((u): u is string =>
+      Boolean(u) &&
+      !u.includes("default_avatar") &&
+      !u.includes("sndcdn.com/assets/images/default")
+    );
+    return candidates[0] || "/placeholder.png";
   };
 
   const getCardCover = (item: any) => {
@@ -3868,14 +3910,24 @@ export default function Home() {
       return;
     }
 
+    if (!viewingLikes) { userScrolledLikesRef.current = false; }
     if (viewingLikes && !likesHasMore) {
       return;
     }
 
+    const mainEl = scrollTriggerRef.current?.closest(".main-area-scroll, .main-area, main") as HTMLElement | null;
+    const markLikesScroll = () => { userScrolledLikesRef.current = true; };
+    mainEl?.addEventListener("scroll", markLikesScroll, { passive: true });
+    mainEl?.addEventListener("wheel", markLikesScroll, { passive: true });
+    window.addEventListener("wheel", markLikesScroll, { passive: true });
     const observer = new IntersectionObserver(
       (entries) => {
         if (!entries[0].isIntersecting || isLoadingMore) return;
         if (viewingLikes) {
+          if (!userScrolledLikesRef.current) return;
+          const now = Date.now();
+          if (now - lastLikesFetchAtRef.current < 1200) return;
+          lastLikesFetchAtRef.current = now;
           loadMoreLikedSongs();
           return;
         }
@@ -3888,7 +3940,12 @@ export default function Home() {
 
     observer.observe(scrollTriggerRef.current);
 
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      mainEl?.removeEventListener("scroll", markLikesScroll);
+      mainEl?.removeEventListener("wheel", markLikesScroll);
+      window.removeEventListener("wheel", markLikesScroll);
+    };
   }, [
     searchHasMore,
     isLoadingMore,
@@ -3953,6 +4010,7 @@ export default function Home() {
           break;
         case "homepage":
           setViewingSettings(false);
+          setHistoryMenuOpen(false);
           setViewingHomepage(true);
           setSelectedPlaylist(null);
           setViewingLikes(false);
@@ -4047,6 +4105,11 @@ export default function Home() {
           }
           break;
         default:
+          setHistoryMenuOpen(false);
+          setViewingTrack(false);
+          setSelectedTrack(null);
+          setViewingLibrary(false);
+          setViewingSettings(false);
           setViewingHomepage(true);
           setSelectedPlaylist(null);
           setViewingLikes(false);
@@ -4291,7 +4354,9 @@ export default function Home() {
   const displayCover = viewingLikes
     ? getLikedSongsCover()
     : selectedPlaylist
-      ? getPlaylistCover(selectedPlaylist)
+      ? getPlaylistCover(selectedPlaylist) ||
+        resolvePlaylistArtwork({ tracks: playlistTracks }) ||
+        undefined
       : undefined;
   const currentTrackArtwork =
     currentTrack?.artwork_url?.replace?.("-large", "-t500x500") ||
@@ -4889,6 +4954,61 @@ export default function Home() {
     "--app-static-background": selectedPlaylist ? pageDominantColor : "#000000",
   } as CSSProperties;
 
+  const formatCompactCount = (value?: number | string | null) => {
+    const num = typeof value === "string" ? Number(value.replace(/,/g, "")) : Number(value);
+    if (!Number.isFinite(num)) return "0";
+    if (Math.abs(num) >= 1_000_000) return `${(num / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
+    if (Math.abs(num) >= 1_000) return `${(num / 1_000).toFixed(1).replace(/\.0$/, "")}k`;
+    return String(Math.round(num));
+  };
+  const canGoBack = navHistoryState.entries.length > 1 && navHistoryState.index > 0;
+  const canGoForward = navHistoryState.index >= 0 && navHistoryState.index < navHistoryState.entries.length - 1;
+  const historyBackItems = navHistoryState.index > 0 ? navHistoryState.entries.slice(0, navHistoryState.index).reverse() : [];
+  const renderNavHistoryControls = () => (
+    <div className="nav-history-controls" onClick={(e) => e.stopPropagation()}>
+      <button
+        type="button"
+        className="nav-history-btn"
+        disabled={!canGoBack}
+        title="Back (right-click for history)"
+        aria-label="Back"
+        onMouseDown={(e) => e.stopPropagation()} onClick={(e) => { e.preventDefault(); e.stopPropagation(); setHistoryMenuOpen(false); if (canGoBack) window.history.back(); }}
+        onContextMenu={(e) => { e.preventDefault(); if (historyBackItems.length) setHistoryMenuOpen((v) => !v); }}
+      >
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M10 3.5L5.5 8L10 12.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"/></svg>
+      </button>
+      <button
+        type="button"
+        className="nav-history-btn"
+        disabled={!canGoForward}
+        title="Forward"
+        aria-label="Forward"
+        onMouseDown={(e) => e.stopPropagation()} onClick={(e) => { e.preventDefault(); e.stopPropagation(); setHistoryMenuOpen(false); if (canGoForward) window.history.forward(); }}
+      >
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M6 3.5L10.5 8L6 12.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"/></svg>
+      </button>
+      {historyMenuOpen && historyBackItems.length > 0 && (
+        <div className="nav-history-popover" role="menu">
+          {historyBackItems.map((entry) => {
+            const targetIdx = navHistoryState.entries.findIndex((item) => item.id === entry.id);
+            const delta = targetIdx >= 0 ? targetIdx - navHistoryState.index : -1;
+            return (
+              <button
+                key={entry.id}
+                type="button"
+                role="menuitem"
+                className="nav-history-item"
+                onClick={() => { setHistoryMenuOpen(false); if (delta !== 0) window.history.go(delta); }}
+              >
+                <span>{entry.label}</span>
+                <small>{entry.screen}</small>
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
   return (
     <div
       className={`app-shell app-shell-reactive ${appBackgroundTransitioning ? "app-shell-transitioning" : ""} ${playerState.isPlaying ? "app-shell-playing" : ""}`}
@@ -5266,6 +5386,7 @@ export default function Home() {
       </div>
 
       <div className="top-bar">
+        {renderNavHistoryControls()}
         <div className="search-box" ref={searchBoxRef}>
           <div className="sc-search-bar">
             <ArchiveIcon name="search" size={14} className="sc-search-icon" />
@@ -5999,7 +6120,16 @@ export default function Home() {
                       className="playlist-header-cover"
                       loading="eager"
                       decoding="async"
-                    />
+                    
+                      onError={
+                        (e) => {
+                          const img = e.currentTarget;
+                          if (img.dataset.fallbackApplied) return;
+                          img.dataset.fallbackApplied = "1";
+                          img.src = resolvePlaylistArtwork({ tracks: playlistTracks }) || "/placeholder.png";
+                        }
+                      }
+                      />
                     <div className="playlist-header-main">
                       <h2 className="playlist-header-title">{displayTitle}</h2>
                       {selectedPlaylist?.user && (
@@ -6245,7 +6375,7 @@ export default function Home() {
                       ) : (
                         <>
                           {profileTracksExpanded ? (
-                            <div className="profile-track-scroll">
+                            <div className="profile-track-scroll" data-expanded="true">
                               {renderTrackRows(
                                 filteredProfileTracks,
                                 "profile-track",
@@ -6276,14 +6406,26 @@ export default function Home() {
                         <div className="search-section-header">
                           <h3 className="search-section-title">Reposts</h3>
                         </div>
-                        <div className="profile-track-scroll">
+                        <div className="profile-track-scroll" data-expanded={repostsExpanded ? "true" : "false"}>
                           {renderTrackRows(
-                            filteredProfileReposts,
+                            repostsExpanded ? filteredProfileReposts : filteredProfileReposts.slice(0, 3),
                             "profile-repost",
                             null,
                             "playlist",
                           )}
                         </div>
+                        {filteredProfileReposts.length > 3 && (
+                          <div style={{ display: "flex", justifyContent: "center", paddingTop: "14px" }}>
+                            <button
+                              type="button"
+                              className="playlist-banner-control"
+                              onClick={() => setRepostsExpanded((prev) => !prev)}
+                              aria-expanded={repostsExpanded}
+                            >
+                              {repostsExpanded ? "View less" : "View more"}
+                            </button>
+                          </div>
+                        )}
                       </section>
                     )}
                     {viewingProfile && (
@@ -6303,9 +6445,9 @@ export default function Home() {
                           </div>
                         ) : (
                           <>
-                            <div className="profile-track-scroll">
+                            <div className="profile-track-scroll" data-expanded={historyExpanded ? "true" : "false"}>
                               {renderTrackRows(
-                                listeningHistory.map((track: any) => ({
+                                (historyExpanded ? listeningHistory : listeningHistory.slice(0, 5)).map((track: any) => ({
                                   ...track,
                                   added_at: track.played_at || track.added_at,
                                 })),
@@ -6314,6 +6456,24 @@ export default function Home() {
                                 "playlist",
                               )}
                             </div>
+                              {listeningHistory.length > 5 && (
+                              <div style={{ display: "flex", justifyContent: "center", paddingTop: "14px" }}>
+                                <button
+                                  type="button"
+                                  className="playlist-banner-control"
+                                  onClick={() => {
+                                    const next = !historyExpanded;
+                                    setHistoryExpanded(next);
+                                    if (next && historyHasMore && !historyLoadingMore && typeof loadMoreHistory === "function") {
+                                      void loadMoreHistory();
+                                    }
+                                  }}
+                                  aria-expanded={historyExpanded}
+                                >
+                                  {historyExpanded ? "View less" : "View more"}
+                                </button>
+                              </div>
+                            )}
                             {(historyHasMore || historyLoadingMore) && (
                               <div
                                 ref={historyScrollTriggerRef}
@@ -6347,7 +6507,7 @@ export default function Home() {
                     ref={scrollTriggerRef}
                     style={{
                       textAlign: "center",
-                      padding: "32px 0 8px",
+                      padding: "6px 0 2px",
                       color: "rgba(255,255,255,0.5)",
                       fontSize: "14px",
                     }}

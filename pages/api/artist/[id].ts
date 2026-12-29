@@ -1,5 +1,15 @@
 import type { NextApiRequest, NextApiResponse } from "next";
 import axios from "axios";
+import { fetchMixedSelectionsAlbums } from "../../../src/server/soundcloud/mixedSelectionsAlbums";
+import {
+  getRequestSoundCloudAuthContext,
+  getRequestSoundCloudWebCredentials,
+} from "../../../src/server/auth/soundcloud";
+import {
+  resolveSoundCloudV2Credentials,
+  getSoundCloudV2Headers,
+  getSoundCloudV2Params,
+} from "../../../src/server/soundcloud/v2Client";
 import {
   refreshSoundCloudAuth,
   requireSoundCloudAccessToken,
@@ -54,7 +64,8 @@ export default async function handler(
 
   try {
     const cacheKey = `${token}:${id}`;
-    const cached = artistCache.get(cacheKey);
+    const skipCache = req.query.nocache === "1" || req.query.refresh === "1";
+const cached = skipCache ? undefined : artistCache.get(cacheKey);
     if (cached && cached.expiresAt > Date.now()) {
       return res.json(cached.payload);
     }
@@ -145,7 +156,7 @@ export default async function handler(
           params: firstRequest
             ? { ...params, limit: 200, linked_partitioning: 1 }
             : undefined,
-          timeout: 8000,
+          timeout: 3000,
         });
 
         const data = response.data;
@@ -163,7 +174,7 @@ export default async function handler(
         const maxTracks = Math.min(user.track_count || 500, 1000);
         return await fetchPaginatedCollection(
           `https://api.soundcloud.com/users/${id}/tracks`,
-          { access: "playable" },
+          { access: "playable,preview,blocked" },
           maxTracks,
         );
       } catch (error) {
@@ -176,7 +187,7 @@ export default async function handler(
       try {
         return await fetchPaginatedCollection(
           `https://api.soundcloud.com/users/${id}/playlists`,
-          {},
+          { access: "playable,preview,blocked" },
           500,
         );
       } catch (error) {
@@ -189,7 +200,7 @@ export default async function handler(
       try {
         const rawItems = await fetchPaginatedCollection(
           `https://api.soundcloud.com/users/${encodeURIComponent(user.urn)}/reposts/tracks`,
-          {},
+          { access: "playable,preview,blocked" },
           300,
         );
         return rawItems
@@ -207,8 +218,13 @@ export default async function handler(
       items.forEach((item) => {
         const isAlbum = Boolean(
           item?.is_album ||
-          item?.set_type === "album" ||
-          item?.kind === "album",
+          item?.kind === "album" ||
+          item?.release_title ||
+          item?.release ||
+          item?.label_name ||
+          ["album", "ep", "single", "compilation"].includes(
+            String(item?.set_type || item?.release_type || "").toLowerCase(),
+          ),
         );
         if (isAlbum) {
           albums.push(item);
@@ -225,7 +241,29 @@ export default async function handler(
       fetchPlaylists(),
       fetchReposts(),
     ]);
-    const { albums, playlists } = splitPlaylists(playlistsRaw);
+    const fetchAlbumsFallback = async () => {
+      try {
+        const msAlbums = await fetchMixedSelectionsAlbums(req, res, token);
+        return msAlbums.filter((item: any) => Number(item?.user?.id) === Number(id));
+      } catch (err: any) {
+        console.warn(`[artist] mixed-selections fallback failed for ${id}:`, err?.response?.status || err?.message || err);
+        return [];
+      }
+    };
+    const extraAlbums = await fetchAlbumsFallback();
+    const seenIds = new Set(playlistsRaw.map((x: any) => String(x?.id ?? x?.urn ?? "")));
+    const mergedPlaylistsRaw = [
+      ...playlistsRaw,
+      ...extraAlbums.filter((x: any) => !seenIds.has(String(x?.id ?? x?.urn ?? ""))),
+    ];
+    const debugPlaylistsRaw = mergedPlaylistsRaw.map((x: any) => ({
+      id: x?.id, title: x?.title, kind: x?.kind, is_album: x?.is_album,
+      set_type: x?.set_type, release_type: x?.release_type, sharing: x?.sharing,
+      tracks_count: x?.tracks?.length ?? x?.track_count,
+    }));
+    console.log(`[artist ${id}] items=`, JSON.stringify(debugPlaylistsRaw));
+    const { albums, playlists } = splitPlaylists(mergedPlaylistsRaw);
+    console.log(`[artist ${id}] raw=${playlistsRaw.length} extraAlbums=${extraAlbums.length} merged=${mergedPlaylistsRaw.length} albums=${albums.length} playlists=${playlists.length}`);
 
     const payload = {
       id: user.id,

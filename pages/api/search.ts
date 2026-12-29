@@ -1,5 +1,6 @@
 import type { NextApiRequest, NextApiResponse } from "next";
 import axios from "axios";
+import { fetchMixedSelectionsAlbums } from "../../src/server/soundcloud/mixedSelectionsAlbums";
 import { requireSoundCloudAccessToken } from "../../src/server/auth/soundcloud";
 
 export default async function handler(
@@ -183,12 +184,36 @@ export default async function handler(
         return bScore - aScore;
       });
 
-      albums = sortedSets.filter(
-        (set: any) => set.is_album || set.set_type === "album",
-      );
-      playlists = sortedSets.filter(
-        (set: any) => !(set.is_album || set.set_type === "album"),
-      );
+      const isAlbumSet = (set: any) =>
+        Boolean(
+          set?.is_album ||
+          set?.kind === "album" ||
+          set?.release_title ||
+          ["album", "ep", "single", "compilation"].includes(
+            String(set?.set_type || set?.release_type || "").toLowerCase(),
+          ),
+        );
+      albums = sortedSets.filter((set: any) => isAlbumSet(set));
+      playlists = sortedSets.filter((set: any) => !isAlbumSet(set));
+      try {
+        const qLower = String(query).toLowerCase();
+        const msAlbums = await fetchMixedSelectionsAlbums(req, res, token);
+        const matched = msAlbums.filter((item: any) => {
+          const title = String(item?.title || "").toLowerCase();
+          const artist = String(item?.user?.username || "").toLowerCase();
+          return title.includes(qLower) || artist.includes(qLower);
+        });
+        const seenAlbumIds = new Set(albums.map((a: any) => String(a?.id)));
+        for (const m of matched) {
+          const key = String(m?.id);
+          if (!seenAlbumIds.has(key)) {
+            seenAlbumIds.add(key);
+            albums.push(m);
+          }
+        }
+      } catch (err: any) {
+        console.warn("[search] mixed-selections albums merge failed:", err?.response?.status || err?.message || err);
+      }
     }
 
     console.log(

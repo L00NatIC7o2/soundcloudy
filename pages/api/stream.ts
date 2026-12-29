@@ -97,7 +97,10 @@ const resolveV2Stream = async (
   }
 
   const track = trackResponse.data;
-  if (track.access && track.access !== "playable") {
+  const isPreviewOrBlockedAccess = Boolean(
+    track.access && !["playable", "preview", "blocked"].includes(track.access),
+  );
+  if (isPreviewOrBlockedAccess) {
     const error: any = new Error(`Track access is ${track.access}`);
     error.status = 403;
     throw error;

@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, memo } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, memo } from "react";
+import { createPortal } from "react-dom";
 import Toast from "./Toast";
 import { updatePlaylistTrackRequest } from "../lib/soundcloudMutations";
 
@@ -51,6 +52,58 @@ const PlaylistMenu = memo(function PlaylistMenu({
   }, [trackId]);
   const menuRef = useRef<HTMLDivElement>(null);
 
+  useLayoutEffect(() => {
+    if (!isOpen || typeof window === "undefined") return;
+
+    const updatePosition = () => {
+      const menu = menuRef.current;
+      if (!menu) return;
+
+      const anchor =
+        document.querySelector<HTMLElement>(".player-add-playlist.open, .player-add-playlist") ??
+        document.querySelector<HTMLElement>(".mobile-playlist-btn");
+      if (!anchor) return;
+
+      const rect = anchor.getBoundingClientRect();
+      const menuRect = menu.getBoundingClientRect();
+      const width = menuRect.width || 312;
+      const height = menuRect.height || 360;
+      const gap = 12;
+      const pad = 16;
+
+      let left = rect.left + rect.width / 2 - width / 2;
+      left = Math.max(pad, Math.min(window.innerWidth - width - pad, left));
+
+      let top = rect.top - height - gap;
+      let originY = "100%";
+      if (top < pad) {
+        top = Math.min(window.innerHeight - height - pad, rect.bottom + gap);
+        originY = "0%";
+      }
+
+      const originX = Math.max(
+        12,
+        Math.min(width - 12, rect.left + rect.width / 2 - left),
+      );
+
+      menu.style.left = `${Math.round(left)}px`;
+      menu.style.top = `${Math.round(top)}px`;
+      menu.style.right = "auto";
+      menu.style.bottom = "auto";
+      menu.style.transformOrigin = `${Math.round(originX)}px ${originY}`;
+    };
+
+    const rafId = window.requestAnimationFrame(updatePosition);
+    window.addEventListener("resize", updatePosition);
+    window.addEventListener("scroll", updatePosition, true);
+
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      window.removeEventListener("resize", updatePosition);
+      window.removeEventListener("scroll", updatePosition, true);
+    };
+  }, [isOpen, playlists.length, loading]);
+
   useEffect(() => {
     if (isOpen) {
       fetchPlaylists();
@@ -59,7 +112,11 @@ const PlaylistMenu = memo(function PlaylistMenu({
 
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
+      const target = event.target as HTMLElement | null;
+      if (target?.closest(".player-add-playlist, .mobile-playlist-btn, .track-row-playlist-btn")) {
+        return;
+      }
+      if (menuRef.current && !menuRef.current.contains(target)) {
         onClose();
       }
     };
@@ -276,7 +333,7 @@ const PlaylistMenu = memo(function PlaylistMenu({
 
   return (
     <>
-      {isOpen && (
+      {isOpen && typeof document !== "undefined" && createPortal(
         <div ref={menuRef} className="playlist-menu">
           <div className="playlist-menu-header">Add to Playlist</div>
 
@@ -345,19 +402,15 @@ const PlaylistMenu = memo(function PlaylistMenu({
                         disabled={removingFrom === playlist.id}
                         aria-label="Remove from playlist"
                       >
-                        <img
-                          src={
-                            hoveredRemove === playlist.id
-                              ? "https://img.icons8.com/ios-glyphs/30/ffffff/multiply.png"
-                              : "https://img.icons8.com/parakeet-line/50/checked.png"
-                          }
-                          alt={
-                            hoveredRemove === playlist.id
-                              ? "Click to remove"
-                              : "In playlist - click to remove"
-                          }
-                          className="playlist-menu-item-check"
-                        />
+                        {hoveredRemove === playlist.id ? (
+                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#f87171" strokeWidth="2.4" className="playlist-menu-item-check" aria-hidden="true">
+                            <path d="M18 6L6 18M6 6l12 12" />
+                          </svg>
+                        ) : (
+                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#22c55e" strokeWidth="2.4" className="playlist-menu-item-check" aria-hidden="true">
+                            <path d="M20 6L9 17l-5-5" />
+                          </svg>
+                        )}
                       </button>
                     )}
                   </div>
@@ -365,7 +418,8 @@ const PlaylistMenu = memo(function PlaylistMenu({
               })
             )}
           </div>
-        </div>
+        </div>,
+        document.body,
       )}
       <Toast
         playlistName={toastPlaylist?.name || ""}

@@ -23,6 +23,7 @@ import {
   recordPlayHistoryRequest,
   toggleTrackLikeRequest,
 } from "../lib/soundcloudMutations";
+import { updateCachedScreens } from "../utils/screenCache";
 
 interface PlayerProps {
   currentTrack: any;
@@ -873,6 +874,10 @@ const Player = memo(function Player({
   const [isQueuePanelOpen, setIsQueuePanelOpen] = useState(false);
   const [activeSidebarTab, setActiveSidebarTab] =
     useState<PlayerSidebarTab>("queue");
+  const [cachedSidebarTabs, setCachedSidebarTabs] = useState<string[]>(() => ["queue", "friends", "now-playing"]);
+  useEffect(() => {
+    setCachedSidebarTabs((prev) => updateCachedScreens(prev, activeSidebarTab, 3));
+  }, [activeSidebarTab]);
   const [queuePanelWidth, setQueuePanelWidth] = useState(() => {
     if (typeof window === "undefined") return 320;
     const stored = Number(window.localStorage.getItem("soundcloudy_queue_panel_width"));
@@ -1397,7 +1402,8 @@ const Player = memo(function Player({
   const reloadFriendState = async () => {
     const response = await fetch("/api/friends");
     if (!response.ok) {
-      throw new Error(`Failed to load friends: ${response.status}`);
+      console.warn(`Friends API returned ${response.status}; keeping cached/empty state`);
+      return;
     }
 
     const data = await response.json();
@@ -3201,15 +3207,20 @@ useEffect(() => {
                     isInAnyPlaylist ? "Added to playlist" : "Add to playlist"
                   }
                 >
-                  <img
-                    src={
-                      isInAnyPlaylist
-                        ? "https://img.icons8.com/parakeet-line/50/checked.png"
-                        : "https://img.icons8.com/parakeet-line/48/add.png"
-                    }
-                    alt="Add to playlist"
-                    className="player-add-playlist-icon"
-                  />
+                  <span
+                    className={`player-add-playlist-icon ${isInAnyPlaylist ? "in-playlist" : "add"}`}
+                    aria-hidden="true"
+                  >
+                    {isInAnyPlaylist ? (
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4">
+                        <path d="M20 6L9 17l-5-5" />
+                      </svg>
+                    ) : (
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4">
+                        <path d="M12 5v14M5 12h14" />
+                      </svg>
+                    )}
+                  </span>
                 </button>
                 <button
                   type="button"
@@ -3688,8 +3699,9 @@ useEffect(() => {
             </button>
           </div>
         </div>
-        {activeSidebarTab === "queue" ? (
-          <div
+        {cachedSidebarTabs.includes("queue") && (
+  <div className="cached-screen" data-screen="queue" data-active={activeSidebarTab === "queue"}>
+    <div
             ref={queueListRef}
             className="player-queue-list"
             onScroll={handleQueueListScroll}
@@ -3780,8 +3792,11 @@ useEffect(() => {
               )}
             </section>
           </div>
-        ) : activeSidebarTab === "friends" ? (
-          <div className="player-queue-list player-sidebar-friends">
+  </div>
+)}
+{cachedSidebarTabs.includes("friends") && (
+  <div className="cached-screen" data-screen="friends" data-active={activeSidebarTab === "friends"}>
+    <div className="player-queue-list player-sidebar-friends">
             <section className="player-friends-controls">
               <button
                 type="button"
@@ -3986,8 +4001,11 @@ useEffect(() => {
               </div>
             )}
           </div>
-        ) : (
-          <div className="player-queue-list player-sidebar-now-playing">
+  </div>
+)}
+{cachedSidebarTabs.includes("now-playing") && (
+  <div className="cached-screen" data-screen="now-playing" data-active={activeSidebarTab === "now-playing"}>
+    <div className="player-queue-list player-sidebar-now-playing">
             <section className="player-now-playing-card">
               <img
                 src={getTrackArtwork(currentTrack)}
@@ -4091,7 +4109,8 @@ useEffect(() => {
               )}
             </section>
           </div>
-        )}
+  </div>
+)}
       </aside>
       <button
         type="button"
