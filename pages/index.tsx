@@ -593,6 +593,7 @@ export default function Home() {
   const searchBoxRef = useRef<HTMLDivElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const mainAreaRef = useRef<HTMLElement | null>(null);
+  const profileScrollRef = useRef<HTMLDivElement | null>(null);
   const playlistHeaderRef = useRef<HTMLDivElement | null>(null);
   const playlistBannerLayerRef = useRef<HTMLDivElement | null>(null);
   const [mainPageScrollable, setMainPageScrollable] = useState(false);
@@ -709,6 +710,7 @@ export default function Home() {
   const forceScrollToTop = () => {
     if (typeof window === "undefined") return;
     pendingScrollRef.current = 0;
+    if (profileScrollRef.current) profileScrollRef.current.scrollTop = 0;
     scrollToTop();
     mainAreaRef.current?.scrollIntoView({ block: "start", behavior: "auto" });
     const scrollingElement = document.scrollingElement as HTMLElement | null;
@@ -762,6 +764,12 @@ export default function Home() {
       };
     }
   }, []);
+
+  useEffect(() => {
+    if (viewingProfile || viewingArtist) {
+      document.documentElement.style.setProperty("--scroll-progress", "0");
+    }
+  }, [viewingProfile, viewingArtist]);
 
   useEffect(() => {
     if (!isAuthenticated) return;
@@ -1928,6 +1936,7 @@ export default function Home() {
     setProfilePlaylists([]);
     setProfileAlbums([]);
     setProfileReposts([]);
+    setProfileTracksExpanded(false);
     setPlaylistTracks([]);
     if (listeningHistory.length === 0) {
       setHistoryLoading(true);
@@ -2245,6 +2254,7 @@ export default function Home() {
     setArtistPlaylists([]);
     setArtistAlbums([]);
     setArtistReposts([]);
+    setProfileTracksExpanded(false);
     setIsFollowingArtist(false);
     setCheckingArtistFollow(false);
     if (!skipScroll) {
@@ -3492,12 +3502,31 @@ export default function Home() {
   };
 
   // Utility functions
+  const parseSafeDate = (value: unknown): Date | null => {
+    if (value === null || value === undefined || value === "") return null;
+    const rawString = String(value).trim();
+    let ms: number;
+    if (/^\d+(\.\d+)?$/.test(rawString)) {
+      const numeric = Number(rawString);
+      if (!Number.isFinite(numeric) || numeric <= 0) return null;
+      ms = numeric < 1e11 ? numeric * 1000 : numeric;
+    } else {
+      ms = Date.parse(rawString);
+    }
+    if (!Number.isFinite(ms) || ms <= 0) return null;
+    const date = new Date(ms);
+    const year = date.getUTCFullYear();
+    if (year < 1971 || year > new Date().getUTCFullYear() + 1) return null;
+    return date;
+  };
+
   const formatTimeAgo = (dateString: string) => {
-    const now = new Date();
-    const date = new Date(dateString);
-    const diffMs = now.getTime() - date.getTime();
+    const date = parseSafeDate(dateString);
+    if (!date) return "";
+    const diffMs = new Date().getTime() - date.getTime();
     const diffDays = Math.floor(diffMs / (1000 * 60 * 60 * 24));
 
+    if (diffDays < 0) return "Today";
     if (diffDays === 0) return "Today";
     if (diffDays === 1) return "Yesterday";
     if (diffDays < 7) return `${diffDays} days ago`;
@@ -3602,7 +3631,8 @@ export default function Home() {
   };
 
   const getYear = (dateString: string) => {
-    return new Date(dateString).getFullYear();
+    const date = parseSafeDate(dateString);
+    return date ? date.getUTCFullYear() : "-";
   };
 
   // Removed fetchGeniusMetadata
@@ -4096,6 +4126,7 @@ export default function Home() {
     }
 
     const scrollNow = () => {
+      if (profileScrollRef.current) profileScrollRef.current.scrollTop = 0;
       window.scrollTo({ top: 0, behavior: "auto" });
       document.documentElement.scrollTop = 0;
       document.body.scrollTop = 0;
@@ -4352,10 +4383,18 @@ export default function Home() {
     ? playlistResults
     : playlistResults.slice(0, 8);
   const visibleTrackPreview = tracks.slice(0, 15);
-  const activeProfileAlbums = viewingProfile ? profileAlbums : artistAlbums;
-  const activeProfilePlaylists = viewingProfile
-    ? profilePlaylists
-    : artistPlaylists;
+  // Albums are SoundCloud playlists; include them in the Playlists rail without duplicates.
+  const activeProfilePlaylists = useMemo(() => {
+    const albums = viewingProfile ? profileAlbums : artistAlbums;
+    const playlists = viewingProfile ? profilePlaylists : artistPlaylists;
+    const seen = new Set<string | number>();
+    return [...albums, ...playlists].filter((item: any) => {
+      const key = item?.id;
+      if (key === undefined || key === null || seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  }, [viewingProfile, profileAlbums, artistAlbums, profilePlaylists, artistPlaylists]);
   const activeProfileTracks = viewingProfile
     ? playlistTracks
     : viewingArtist
@@ -4412,7 +4451,7 @@ export default function Home() {
 
           return (
             <div
-              key={`${rowKeyPrefix}-${resolvedTrack.id || track.id || index}`}
+              key={`${rowKeyPrefix}-${resolvedTrack.id || track.id || index}${rowKeyPrefix === "profile-history" ? `-${track.added_at || index}` : ""}`}
               className="track-row"
               onClick={() =>
                 handleTrackClick(resolvedTrack, "playlist", resolvedTrackItems)
@@ -4626,9 +4665,9 @@ export default function Home() {
               </div>
               <div className="track-row-added">
                 {track.added_at
-                  ? formatTimeAgo(track.added_at)
+                  ? formatTimeAgo(track.added_at) || "-"
                   : resolvedTrack.created_at
-                    ? formatTimeAgo(resolvedTrack.created_at)
+                    ? formatTimeAgo(resolvedTrack.created_at) || "-"
                     : "-"}
               </div>
             </div>
@@ -6063,364 +6102,238 @@ export default function Home() {
                     </div>
                   </div>
                 )}
-                {(viewingProfile || viewingArtist) &&
-                  activeProfileAlbums.length > 0 && (
-                    <section className="search-section">
-                      <div className="search-section-header">
-                        <h3 className="search-section-title">Albums</h3>
-                      </div>
-                      <div className="horizontal-scroll drag-scroll">
-                        {activeProfileAlbums.map((album: any) => (
-                          <div
-                            key={`profile-album-${album.id}`}
-                            className="track-card"
-                            onClick={() => handlePlaylistClick(album)}
-                            onContextMenu={(event) =>
-                              handleContextMenu(event, album, "search")
-                            }
-                          >
-                            <button
-                              type="button"
-                              className={`card-play-btn ${
-                                isPlaylistPlaying(album.id) ? "pause" : "play"
-                              }`}
-                              style={getCardCoverStyle(album)}
-                              onClick={(event) =>
-                                handleCardPlayClick(event, album, "search")
-                              }
-                              aria-label={
-                                isPlaylistPlaying(album.id) ? "Pause" : "Play"
-                              }
-                            >
-                              {isPlaylistPlaying(album.id) ? (
-                                <svg
-                                  width="40"
-                                  height="40"
-                                  viewBox="0 0 24 24"
-                                  fill="currentColor"
-                                >
-                                  <rect x="6" y="4" width="4" height="16" />
-                                  <rect x="14" y="4" width="4" height="16" />
-                                </svg>
-                              ) : (
-                                <svg
-                                  width="40"
-                                  height="40"
-                                  viewBox="0 0 24 24"
-                                  fill="currentColor"
-                                >
-                                  <polygon points="5 3 19 12 5 21 5 3" />
-                                </svg>
-                              )}
-                            </button>
-                            <img
-                              src={getPlaylistCover(album)}
-                              alt={album.title}
-                              className="track-cover"
-                              loading="lazy"
-                              decoding="async"
-                            />
-                            <div
-                              className="track-info clickable"
-                              onClick={(event) => handleInfoClick(event, album)}
-                            >
-                              <div className="track-title">{album.title}</div>
-                              <div
-                                className="track-artist clickable"
-                                onClick={(event) => {
-                                  event.stopPropagation();
-                                  handleArtistClick(album.user);
-                                }}
-                              >
-                                {album.user?.username || "Unknown"}
-                              </div>
-                              <button
-                                type="button"
-                                className={`track-like-btn ${
-                                  likedPlaylists[album.id] ? "liked" : ""
-                                }`}
-                                onClick={(event) => {
-                                  event.stopPropagation();
-                                  togglePlaylistLike(album.id);
-                                }}
-                                aria-label={
-                                  likedPlaylists[album.id]
-                                    ? "Remove like"
-                                    : "Add like"
-                                }
-                              >
-                                {renderHeartIcon(
-                                  Boolean(likedPlaylists[album.id]),
-                                )}
-                              </button>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    </section>
-                  )}
-                {(viewingProfile || viewingArtist) &&
-                  activeProfilePlaylists.length > 0 && (
-                    <section className="search-section">
-                      <div className="search-section-header">
-                        <h3 className="search-section-title">Playlists</h3>
-                      </div>
-                      <div className="horizontal-scroll drag-scroll">
-                        {activeProfilePlaylists.map((playlist: any) => (
-                          <div
-                            key={`profile-playlist-${playlist.id}`}
-                            className="track-card"
-                            onClick={() => handlePlaylistClick(playlist)}
-                            onContextMenu={(event) =>
-                              handleContextMenu(event, playlist, "search")
-                            }
-                          >
-                            <button
-                              type="button"
-                              className={`card-play-btn ${
-                                isPlaylistPlaying(playlist.id)
-                                  ? "pause"
-                                  : "play"
-                              }`}
-                              style={getCardCoverStyle(playlist)}
-                              onClick={(event) =>
-                                handleCardPlayClick(event, playlist, "search")
-                              }
-                              aria-label={
-                                isPlaylistPlaying(playlist.id)
-                                  ? "Pause"
-                                  : "Play"
-                              }
-                            >
-                              {isPlaylistPlaying(playlist.id) ? (
-                                <svg
-                                  width="40"
-                                  height="40"
-                                  viewBox="0 0 24 24"
-                                  fill="currentColor"
-                                >
-                                  <rect x="6" y="4" width="4" height="16" />
-                                  <rect x="14" y="4" width="4" height="16" />
-                                </svg>
-                              ) : (
-                                <svg
-                                  width="40"
-                                  height="40"
-                                  viewBox="0 0 24 24"
-                                  fill="currentColor"
-                                >
-                                  <polygon points="5 3 19 12 5 21 5 3" />
-                                </svg>
-                              )}
-                            </button>
-                            <img
-                              src={getPlaylistCover(playlist)}
-                              alt={playlist.title}
-                              className="track-cover"
-                              loading="lazy"
-                              decoding="async"
-                            />
-                            <div
-                              className="track-info clickable"
-                              onClick={(event) =>
-                                handleInfoClick(event, playlist)
-                              }
-                            >
-                              <div className="track-title">
-                                {playlist.title}
-                              </div>
-                              <div
-                                className="track-artist clickable"
-                                onClick={(event) => {
-                                  event.stopPropagation();
-                                  handleArtistClick(playlist.user);
-                                }}
-                              >
-                                {playlist.user?.username || "Unknown"}
-                              </div>
-                              <button
-                                type="button"
-                                className={`track-like-btn ${
-                                  likedPlaylists[playlist.id] ? "liked" : ""
-                                }`}
-                                onClick={(event) => {
-                                  event.stopPropagation();
-                                  togglePlaylistLike(playlist.id);
-                                }}
-                                aria-label={
-                                  likedPlaylists[playlist.id]
-                                    ? "Remove like"
-                                    : "Add like"
-                                }
-                              >
-                                {renderHeartIcon(
-                                  Boolean(likedPlaylists[playlist.id]),
-                                )}
-                              </button>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    </section>
-                  )}
                 {(viewingProfile || viewingArtist) && (
-                  <section className="search-section">
-                    <div className="search-section-header profile-section-header">
-                      <h3 className="search-section-title">Tracks</h3>
-                      <div className="playlist-track-search playlist-track-search-inline">
-                        <input
-                          type="text"
-                          value={playlistTrackQuery}
-                          onChange={(event) =>
-                            setPlaylistTrackQuery(event.target.value)
-                          }
-                          placeholder={`Search in ${viewingProfile ? userProfile?.username || "profile" : selectedArtist?.username || "profile"}`}
-                          aria-label="Search profile tracks"
-                        />
-                      </div>
-                    </div>
-                    {viewingProfile && profileEditMessage && (
-                      <p className="profile-edit-message" role="status">
-                        {profileEditMessage}
-                      </p>
-                    )}
-                    {filteredProfileTracks.length === 0 ? (
-                      <div className="playlist-loading">No tracks found.</div>
-                    ) : (
-                      <>
-                        {renderTrackRows(visibleProfileTracks, "profile-track")}
-                        {!profileTracksExpanded &&
-                          filteredProfileTracks.length > 5 && (
-                            <button
-                              type="button"
-                              className="load-more-btn"
-                              onClick={() => setProfileTracksExpanded(true)}
-                            >
-                              View all
-                            </button>
-                          )}
-                      </>
-                    )}
-                  </section>
-                )}
-                {(viewingProfile || viewingArtist) && (
-                  <section className="search-section">
-                    <div className="search-section-header">
-                      <h3 className="search-section-title">Reposts</h3>
-                    </div>
-                    {filteredProfileReposts.length === 0 ? (
-                      <div className="playlist-loading">
-                        No reposted songs yet.
-                      </div>
-                    ) : (
-                      renderTrackRows(filteredProfileReposts, "profile-repost")
-                    )}
-                  </section>
-                )}
-                {viewingProfile && (
-                  <section className="search-section">
-                    <div className="search-section-header">
-                      <h3 className="search-section-title">
-                        Listening History
-                      </h3>
-                    </div>
-                    {historyLoading && listeningHistory.length === 0 ? (
-                      <div className="playlist-loading">Loading...</div>
-                    ) : historyError ? (
-                      <div className="playlist-loading">{historyError}</div>
-                    ) : listeningHistory.length === 0 ? (
-                      <div className="playlist-loading">
-                        No listening history yet.
-                      </div>
-                    ) : (
-                      <>
-                        <div className="track-list">
-                          {listeningHistory.map((track: any, index: number) => (
+                  <div
+                    ref={profileScrollRef}
+                    className="profile-view-scroll"
+                    onScroll={(event) => {
+                      const progress = Math.min(
+                        1,
+                        Math.max(0, event.currentTarget.scrollTop / 200),
+                      );
+                      document.documentElement.style.setProperty(
+                        "--scroll-progress",
+                        String(progress),
+                      );
+                    }}
+                  >
+                    {activeProfilePlaylists.length > 0 && (
+                      <section className="search-section">
+                        <div className="search-section-header">
+                          <h3 className="search-section-title">Playlists</h3>
+                        </div>
+                        <div className="horizontal-scroll drag-scroll profile-playlist-rail">
+                          {activeProfilePlaylists.map((playlist: any) => (
                             <div
-                              key={`history-${track.id || index}-${track.played_at || track.created_at || index}`}
-                              className="track-row"
-                              onClick={() =>
-                                handleTrackClick(
-                                  track,
-                                  "playlist",
-                                  listeningHistory,
-                                )
-                              }
+                              key={`profile-playlist-${playlist.id}`}
+                              className="track-card home-track-card"
+                              onClick={() => handlePlaylistClick(playlist)}
                               onContextMenu={(event) =>
-                                handleContextMenu(
-                                  event,
-                                  track,
-                                  "playlist",
-                                  listeningHistory,
-                                )
+                                handleContextMenu(event, playlist, "search")
                               }
                             >
-                              <img
-                                src={
-                                  track.artwork_url?.replace(
-                                    "-large",
-                                    "-t200x200",
-                                  ) || "/placeholder.png"
+                              <button
+                                type="button"
+                                className={`card-play-btn ${
+                                  isPlaylistPlaying(playlist.id)
+                                    ? "pause"
+                                    : "play"
+                                }`}
+                                style={getCardCoverStyle(playlist)}
+                                onClick={(event) =>
+                                  handleCardPlayClick(event, playlist, "search")
                                 }
-                                alt={track.title}
-                                className="track-row-cover"
+                                aria-label={
+                                  isPlaylistPlaying(playlist.id)
+                                    ? "Pause"
+                                    : "Play"
+                                }
+                              >
+                                {isPlaylistPlaying(playlist.id) ? (
+                                  <svg
+                                    width="40"
+                                    height="40"
+                                    viewBox="0 0 24 24"
+                                    fill="currentColor"
+                                  >
+                                    <rect x="6" y="4" width="4" height="16" />
+                                    <rect x="14" y="4" width="4" height="16" />
+                                  </svg>
+                                ) : (
+                                  <svg
+                                    width="40"
+                                    height="40"
+                                    viewBox="0 0 24 24"
+                                    fill="currentColor"
+                                  >
+                                    <polygon points="5 3 19 12 5 21 5 3" />
+                                  </svg>
+                                )}
+                              </button>
+                              <img
+                                src={getPlaylistCover(playlist)}
+                                alt={playlist.title}
+                                className="track-cover"
                                 loading="lazy"
                                 decoding="async"
                               />
-                              <div className="track-row-info">
-                                <div className="track-row-title">
-                                  {track.title}
+                              <div
+                                className="track-info clickable"
+                                onClick={(event) =>
+                                  handleInfoClick(event, playlist)
+                                }
+                              >
+                                <div className="track-title">
+                                  {playlist.title}
                                 </div>
                                 <div
-                                  className="track-row-artist"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    handleArtistClick(track.user);
-                                  }}
-                                  style={{
-                                    cursor: "pointer",
-                                    textDecoration: "underline",
+                                  className="track-artist clickable"
+                                  onClick={(event) => {
+                                    event.stopPropagation();
+                                    handleArtistClick(playlist.user);
                                   }}
                                 >
-                                  {track.user?.username || "Unknown"}
+                                  {playlist.user?.username || "Unknown"}
                                 </div>
-                              </div>
-                              <div className="track-row-duration">
-                                {formatDuration(track.duration)}
-                              </div>
-                              <div className="track-row-year">
-                                {track.created_at
-                                  ? getYear(track.created_at)
-                                  : "-"}
-                              </div>
-                              <div className="track-row-added">
-                                {track.added_at
-                                  ? formatTimeAgo(track.added_at)
-                                  : track.created_at
-                                    ? formatTimeAgo(track.created_at)
-                                    : "-"}
+                                <button
+                                  type="button"
+                                  className={`track-like-btn ${
+                                    likedPlaylists[playlist.id] ? "liked" : ""
+                                  }`}
+                                  onClick={(event) => {
+                                    event.stopPropagation();
+                                    togglePlaylistLike(playlist.id);
+                                  }}
+                                  aria-label={
+                                    likedPlaylists[playlist.id]
+                                      ? "Remove like"
+                                      : "Add like"
+                                  }
+                                >
+                                  {renderHeartIcon(
+                                    Boolean(likedPlaylists[playlist.id]),
+                                  )}
+                                </button>
                               </div>
                             </div>
                           ))}
+                      </div>
+                    </section>
+                  )}
+                    <section className="search-section">
+                      <div className="search-section-header profile-section-header">
+                        <h3 className="search-section-title">Tracks</h3>
+                        <div className="playlist-track-search playlist-track-search-inline">
+                          <input
+                            type="text"
+                            value={playlistTrackQuery}
+                            onChange={(event) =>
+                              setPlaylistTrackQuery(event.target.value)
+                            }
+                            placeholder={`Search in ${viewingProfile ? userProfile?.username || "profile" : selectedArtist?.username || "profile"}`}
+                            aria-label="Search profile tracks"
+                          />
                         </div>
-                        {(historyHasMore || historyLoadingMore) && (
-                          <div
-                            ref={historyScrollTriggerRef}
-                            style={{
-                              textAlign: "center",
-                              padding: "24px 0 0",
-                              color: "rgba(255,255,255,0.5)",
-                              fontSize: "14px",
-                            }}
-                          >
-                            {historyLoadingMore
-                              ? "Loading older history..."
-                              : "Scroll for older history"}
-                          </div>
-                        )}
-                      </>
+                      </div>
+                      {viewingProfile && profileEditMessage && (
+                        <p className="profile-edit-message" role="status">
+                          {profileEditMessage}
+                        </p>
+                      )}
+                      {filteredProfileTracks.length === 0 ? (
+                        <div className="playlist-loading">No tracks found.</div>
+                      ) : (
+                        <>
+                          {profileTracksExpanded ? (
+                            <div className="profile-track-scroll">
+                              {renderTrackRows(
+                                filteredProfileTracks,
+                                "profile-track",
+                                null,
+                                "playlist",
+                              )}
+                            </div>
+                          ) : (
+                            renderTrackRows(visibleProfileTracks, "profile-track")
+                          )}
+                          {filteredProfileTracks.length > 5 && (
+                            <button
+                              type="button"
+                              className="load-more-btn"
+                              onClick={() =>
+                                setProfileTracksExpanded((prev) => !prev)
+                              }
+                              aria-expanded={profileTracksExpanded}
+                            >
+                              {profileTracksExpanded ? "View less" : "View more"}
+                            </button>
+                          )}
+                        </>
+                      )}
+                    </section>
+                    {filteredProfileReposts.length > 0 && (
+                      <section className="search-section">
+                        <div className="search-section-header">
+                          <h3 className="search-section-title">Reposts</h3>
+                        </div>
+                        <div className="profile-track-scroll">
+                          {renderTrackRows(
+                            filteredProfileReposts,
+                            "profile-repost",
+                            null,
+                            "playlist",
+                          )}
+                        </div>
+                      </section>
                     )}
-                  </section>
+                    {viewingProfile && (
+                      <section className="search-section">
+                        <div className="search-section-header">
+                          <h3 className="search-section-title">
+                            Listening History
+                          </h3>
+                        </div>
+                        {historyLoading && listeningHistory.length === 0 ? (
+                          <div className="playlist-loading">Loading...</div>
+                        ) : historyError ? (
+                          <div className="playlist-loading">{historyError}</div>
+                        ) : listeningHistory.length === 0 ? (
+                          <div className="playlist-loading">
+                            No listening history yet.
+                          </div>
+                        ) : (
+                          <>
+                            <div className="profile-track-scroll">
+                              {renderTrackRows(
+                                listeningHistory.map((track: any) => ({
+                                  ...track,
+                                  added_at: track.played_at || track.added_at,
+                                })),
+                                "profile-history",
+                                null,
+                                "playlist",
+                              )}
+                            </div>
+                            {(historyHasMore || historyLoadingMore) && (
+                              <div
+                                ref={historyScrollTriggerRef}
+                                style={{
+                                  textAlign: "center",
+                                  padding: "24px 0 0",
+                                  color: "rgba(255,255,255,0.5)",
+                                  fontSize: "14px",
+                                }}
+                              >
+                                {historyLoadingMore
+                                  ? "Loading older history..."
+                                  : "Scroll for older history"}
+                              </div>
+                            )}
+                          </>
+                        )}
+                      </section>
+                    )}
+                  </div>
                 )}
                 {!(viewingProfile || viewingArtist) &&
                   renderTrackRows(

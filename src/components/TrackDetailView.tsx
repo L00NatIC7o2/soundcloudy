@@ -12,6 +12,27 @@ import {
 } from "../lib/trackDetails";
 import SyncedLyricsPanel from "./SyncedLyricsPanel";
 
+/** Formats SoundCloud comment timestamps (seconds or ms, ISO strings) without 1969/1970 fallout. */
+function formatCommentDate(value: unknown): string {
+  if (value === null || value === undefined || value === "") return "";
+
+  let ms: number;
+  if (typeof value === "string" && !/^\d+(\.\d+)?$/.test(value.trim())) {
+    ms = Date.parse(value);
+  } else {
+    const numeric = Number(value);
+    if (!Number.isFinite(numeric) || numeric <= 0) return "";
+    // SoundCloud comment timestamps are usually seconds; accept milliseconds too.
+    ms = numeric < 1e11 ? numeric * 1000 : numeric;
+  }
+
+  if (!Number.isFinite(ms) || ms <= 0) return "";
+  const date = new Date(ms);
+  const year = date.getUTCFullYear();
+  if (year < 1971 || year > new Date().getUTCFullYear() + 1) return "";
+  return date.toLocaleString();
+}
+
 type ArtistLike = {
   id?: number;
   username?: string;
@@ -311,28 +332,35 @@ export default function TrackDetailView({
                 </div>
               ) : (
                 <div className="track-panel-comments">
-                  {visibleComments.map((comment) => (
-                    <div key={comment.id} className="track-panel-comment">
-                      <div className="track-panel-comment-head">
-                        <img
-                          src={comment.user.avatar_url || "/placeholder.png"}
-                          alt={comment.user.username}
-                          width={36}
-                          height={36}
-                          style={{ borderRadius: "50%", objectFit: "cover" }}
-                        />
-                        <div>
-                          <div className="track-panel-comment-user">
-                            {comment.user.username}
-                          </div>
-                          <div className="track-panel-comment-time">
-                            {new Date(comment.timestamp * 1000).toLocaleString()}
+                  {visibleComments.map((comment) => {
+                    const commentDate = formatCommentDate(comment.timestamp);
+                    return (
+                      <div key={comment.id} className="track-panel-comment">
+                        <div className="track-panel-comment-head">
+                          <img
+                            src={comment.user?.avatar_url || "/placeholder.png"}
+                            alt={comment.user?.username || "Unknown"}
+                            className="track-panel-comment-avatar"
+                            width={36}
+                            height={36}
+                            loading="lazy"
+                            decoding="async"
+                          />
+                          <div className="track-panel-comment-meta">
+                            <span className="track-panel-comment-user">
+                              {comment.user?.username || "Unknown"}
+                            </span>
+                            {commentDate ? (
+                              <span className="track-panel-comment-time">
+                                {commentDate}
+                              </span>
+                            ) : null}
                           </div>
                         </div>
+                        <div className="track-panel-comment-body">{comment.body}</div>
                       </div>
-                      <div className="track-panel-comment-body">{comment.body}</div>
-                    </div>
-                  ))}
+                    );
+                  })}
                   {canShowMoreComments ? (
                     <button
                       type="button"
